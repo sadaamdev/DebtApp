@@ -41,6 +41,7 @@ function mockStatus(status: AuthStatus) {
 const navigationLabels = [
   "Dashboard",
   "Customers",
+  "Guarantors",
   "Debts",
   "Payments",
   "Import",
