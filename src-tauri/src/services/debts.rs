@@ -2,6 +2,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use serde_json::json;
 use sqlx::Row;
+use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
 use crate::db::Database;
@@ -13,6 +14,7 @@ const DEBT_ENTITY_TYPE: &str = "debt";
 pub const MAX_DEBT_CENTS: i64 = 10_000_000_000;
 const MAX_DESCRIPTION_LENGTH: usize = 500;
 const MAX_NOTES_LENGTH: usize = 2000;
+const MAX_REASON_LENGTH: usize = 500;
 
 const DEBT_SELECT: &str = "SELECT d.id, d.customer_id, c.name AS customer_name, c.phone AS customer_phone, \
     d.description, d.original_amount_cents, d.current_balance_cents, \
@@ -42,6 +44,14 @@ pub struct DebtInput {
     pub description: Option<String>,
     pub original_amount_cents: i64,
     pub debt_date: String,
+    pub due_date: Option<String>,
+    pub notes: Option<String>,
+    pub guarantor_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DebtUpdateInput {
+    pub description: Option<String>,
     pub due_date: Option<String>,
     pub notes: Option<String>,
     pub guarantor_ids: Vec<String>,
@@ -282,6 +292,486 @@ pub async fn create(db: &Database, state: &SecurityState, input: DebtInput) -> A
         .ok_or_else(|| AppError::Internal("The debt could not be reloaded.".to_string()))
 }
 
+pub async fn update(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    input: DebtUpdateInput,
+) -> AppResult<Debt> {
+    let actor = auth::require_session(db, state).await?;
+    let description = clean_optional(input.description, MAX_DESCRIPTION_LENGTH, "description")?;
+    let notes = clean_optional(input.notes, MAX_NOTES_LENGTH, "notes")?;
+    let due_date = match input.due_date {
+        Some(value) => {
+            let value = value.trim();
+            if value.is_empty() {
+                None
+            } else {
+                Some(parse_business_date(value, "due date")?)
+            }
+        }
+        None => None,
+    };
+    let guarantor_ids = clean_guarantor_ids(input.guarantor_ids);
+
+    let debt_id = debt_id.trim().to_string();
+    let transaction_debt_id = debt_id.clone();
+
+    db.write_session(move |connection| {
+        Box::pin(async move {
+            let debt_id = transaction_debt_id;
+            let debt = load_debt_for_update(&mut *connection, &debt_id).await?;
+            if debt.status == "cancelled" {
+                return Err(AppError::Conflict(
+                    "A cancelled debt cannot be edited.".to_string(),
+                ));
+            }
+
+            if let Some(due_date) = &due_date {
+                let debt_date = parse_stored_date(&debt.debt_date)?;
+                if *due_date < debt_date {
+                    return Err(AppError::Validation(
+                        "The due date cannot be before the debt date.".to_string(),
+                    ));
+                }
+            }
+
+            for guarantor_id in &guarantor_ids {
+                let guarantor = sqlx::query("SELECT status FROM guarantors WHERE id = ?")
+                    .bind(guarantor_id)
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("Guarantor not found.".to_string()))?;
+                let guarantor_status: String = guarantor.try_get("status")?;
+                if guarantor_status == "archived" {
+                    return Err(AppError::Conflict(
+                        "An archived guarantor cannot be linked to a debt.".to_string(),
+                    ));
+                }
+            }
+
+            let existing: Vec<String> = sqlx::query_scalar(
+                "SELECT guarantor_id FROM debt_guarantors WHERE debt_id = ? ORDER BY guarantor_id",
+            )
+            .bind(&debt_id)
+            .fetch_all(&mut *connection)
+            .await?;
+            let added: Vec<String> = guarantor_ids
+                .iter()
+                .filter(|id| !existing.contains(id))
+                .cloned()
+                .collect();
+            let removed: Vec<String> = existing
+                .iter()
+                .filter(|id| !guarantor_ids.contains(id))
+                .cloned()
+                .collect();
+
+            let now = crypto::now_iso();
+            for guarantor_id in &added {
+                sqlx::query(
+                    "INSERT INTO debt_guarantors (debt_id, guarantor_id, created_at) VALUES (?, ?, ?)",
+                )
+                .bind(&debt_id)
+                .bind(guarantor_id)
+                .bind(&now)
+                .execute(&mut *connection)
+                .await?;
+            }
+            for guarantor_id in &removed {
+                sqlx::query("DELETE FROM debt_guarantors WHERE debt_id = ? AND guarantor_id = ?")
+                    .bind(&debt_id)
+                    .bind(guarantor_id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
+
+            let due_date_text = due_date.map(|date| date.format("%Y-%m-%d").to_string());
+            sqlx::query(
+                "UPDATE debts SET description = ?, due_date = ?, notes = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&description)
+            .bind(&due_date_text)
+            .bind(&notes)
+            .bind(&now)
+            .bind(&debt_id)
+            .execute(&mut *connection)
+            .await?;
+
+            audit::insert_for_entity(
+                &mut *connection,
+                "debt_updated",
+                DEBT_ENTITY_TYPE,
+                &debt_id,
+                &actor,
+                Some(json!({
+                    "addedGuarantorIds": added,
+                    "removedGuarantorIds": removed,
+                    "dueDate": due_date_text,
+                })),
+            )
+            .await?;
+
+            Ok(())
+        })
+    })
+    .await?;
+
+    load_debt(db, &debt_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("The debt could not be reloaded.".to_string()))
+}
+
+pub async fn correct_original(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    new_original_amount_cents: i64,
+    reason: &str,
+) -> AppResult<Debt> {
+    let actor = auth::require_session(db, state).await?;
+    if new_original_amount_cents <= 0 {
+        return Err(AppError::Validation(
+            "The original amount must be greater than zero.".to_string(),
+        ));
+    }
+    if new_original_amount_cents > MAX_DEBT_CENTS {
+        return Err(AppError::Validation(format!(
+            "The original amount must be {MAX_DEBT_CENTS} cents or less."
+        )));
+    }
+    let reason = clean_reason(reason)?;
+
+    let debt_id = debt_id.trim().to_string();
+    let transaction_debt_id = debt_id.clone();
+
+    db.write_session(move |connection| {
+        Box::pin(async move {
+            let debt_id = transaction_debt_id;
+            let debt = load_debt_for_update(&mut *connection, &debt_id).await?;
+            if debt.status == "cancelled" {
+                return Err(AppError::Conflict(
+                    "A cancelled debt cannot be corrected.".to_string(),
+                ));
+            }
+            if count_allocations_ever(&mut *connection, &debt_id).await? > 0 {
+                return Err(AppError::Conflict(
+                    "The original amount cannot change after a payment is allocated."
+                        .to_string(),
+                ));
+            }
+            if new_original_amount_cents == debt.original_amount_cents {
+                return Err(AppError::Conflict(
+                    "The corrected amount equals the current original amount.".to_string(),
+                ));
+            }
+
+            let difference = new_original_amount_cents - debt.original_amount_cents;
+            let previous_balance = debt.current_balance_cents;
+            let new_balance = previous_balance + difference;
+            let now = crypto::now_iso();
+
+            let adjustment_id = insert_adjustment(
+                &mut *connection,
+                &debt_id,
+                "original_amount_correction",
+                difference,
+                &reason,
+                previous_balance,
+                new_balance,
+                &actor,
+                &now,
+            )
+            .await?;
+
+            sqlx::query(
+                "UPDATE debts SET original_amount_cents = ?, current_balance_cents = ?, status = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(new_original_amount_cents)
+            .bind(new_balance)
+            .bind(status_for_balance(new_balance))
+            .bind(&now)
+            .bind(&debt_id)
+            .execute(&mut *connection)
+            .await?;
+
+            let audit_id = audit::insert_for_entity_returning_id(
+                &mut *connection,
+                "debt_original_corrected",
+                DEBT_ENTITY_TYPE,
+                &debt_id,
+                &actor,
+                Some(json!({
+                    "previousOriginalAmountCents": debt.original_amount_cents,
+                    "newOriginalAmountCents": new_original_amount_cents,
+                    "reason": &reason,
+                })),
+            )
+            .await?;
+
+            let event_type = if difference > 0 {
+                "adjustment_increase"
+            } else {
+                "adjustment_decrease"
+            };
+            insert_balance_event(
+                &mut *connection,
+                &debt.customer_id,
+                &debt_id,
+                event_type,
+                difference,
+                previous_balance,
+                new_balance,
+                &now,
+                Some("adjustment"),
+                Some(&adjustment_id),
+                &audit_id,
+            )
+            .await?;
+
+            Ok(())
+        })
+    })
+    .await?;
+
+    load_debt(db, &debt_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("The debt could not be reloaded.".to_string()))
+}
+
+pub async fn increase(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    amount_cents: i64,
+    reason: &str,
+) -> AppResult<Debt> {
+    apply_adjustment(db, state, debt_id, amount_cents, reason, true).await
+}
+
+pub async fn decrease(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    amount_cents: i64,
+    reason: &str,
+) -> AppResult<Debt> {
+    apply_adjustment(db, state, debt_id, amount_cents, reason, false).await
+}
+
+async fn apply_adjustment(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    amount_cents: i64,
+    reason: &str,
+    is_increase: bool,
+) -> AppResult<Debt> {
+    let actor = auth::require_session(db, state).await?;
+    if amount_cents <= 0 {
+        return Err(AppError::Validation(
+            "The adjustment amount must be greater than zero.".to_string(),
+        ));
+    }
+    let reason = clean_reason(reason)?;
+
+    let debt_id = debt_id.trim().to_string();
+    let transaction_debt_id = debt_id.clone();
+
+    db.write_session(move |connection| {
+        Box::pin(async move {
+            let debt_id = transaction_debt_id;
+            let debt = load_debt_for_update(&mut *connection, &debt_id).await?;
+            if debt.status == "cancelled" {
+                return Err(AppError::Conflict(
+                    "A cancelled debt cannot be adjusted.".to_string(),
+                ));
+            }
+
+            let previous_balance = debt.current_balance_cents;
+            let new_balance = if is_increase {
+                previous_balance + amount_cents
+            } else {
+                previous_balance - amount_cents
+            };
+            if new_balance < 0 {
+                return Err(AppError::Conflict(
+                    "The decrease cannot exceed the current balance.".to_string(),
+                ));
+            }
+
+            let (adjustment_type, event_type, action) = if is_increase {
+                ("increase", "adjustment_increase", "debt_increased")
+            } else {
+                ("decrease", "adjustment_decrease", "debt_decreased")
+            };
+            let status = status_for_balance(new_balance);
+            let now = crypto::now_iso();
+
+            let adjustment_id = insert_adjustment(
+                &mut *connection,
+                &debt_id,
+                adjustment_type,
+                amount_cents,
+                &reason,
+                previous_balance,
+                new_balance,
+                &actor,
+                &now,
+            )
+            .await?;
+
+            sqlx::query(
+                "UPDATE debts SET current_balance_cents = ?, status = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(new_balance)
+            .bind(status)
+            .bind(&now)
+            .bind(&debt_id)
+            .execute(&mut *connection)
+            .await?;
+
+            let audit_id = audit::insert_for_entity_returning_id(
+                &mut *connection,
+                action,
+                DEBT_ENTITY_TYPE,
+                &debt_id,
+                &actor,
+                Some(json!({
+                    "amountCents": amount_cents,
+                    "previousBalanceCents": previous_balance,
+                    "newBalanceCents": new_balance,
+                    "reason": &reason,
+                })),
+            )
+            .await?;
+
+            let effect = if is_increase {
+                amount_cents
+            } else {
+                -amount_cents
+            };
+            insert_balance_event(
+                &mut *connection,
+                &debt.customer_id,
+                &debt_id,
+                event_type,
+                effect,
+                previous_balance,
+                new_balance,
+                &now,
+                Some("adjustment"),
+                Some(&adjustment_id),
+                &audit_id,
+            )
+            .await?;
+
+            Ok(())
+        })
+    })
+    .await?;
+
+    load_debt(db, &debt_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("The debt could not be reloaded.".to_string()))
+}
+
+pub async fn cancel(
+    db: &Database,
+    state: &SecurityState,
+    debt_id: &str,
+    reason: &str,
+) -> AppResult<Debt> {
+    let actor = auth::require_session(db, state).await?;
+    let reason = clean_reason(reason)?;
+
+    let debt_id = debt_id.trim().to_string();
+    let transaction_debt_id = debt_id.clone();
+
+    db.write_session(move |connection| {
+        Box::pin(async move {
+            let debt_id = transaction_debt_id;
+            let debt = load_debt_for_update(&mut *connection, &debt_id).await?;
+            if debt.status == "cancelled" {
+                return Err(AppError::Conflict(
+                    "The debt is already cancelled.".to_string(),
+                ));
+            }
+            if has_valid_allocation(&mut *connection, &debt_id).await? {
+                return Err(AppError::Conflict(
+                    "A debt with valid payments cannot be cancelled.".to_string(),
+                ));
+            }
+
+            let previous_balance = debt.current_balance_cents;
+            let now = crypto::now_iso();
+
+            let adjustment_id = if previous_balance > 0 {
+                Some(
+                    insert_adjustment(
+                        &mut *connection,
+                        &debt_id,
+                        "decrease",
+                        previous_balance,
+                        &reason,
+                        previous_balance,
+                        0,
+                        &actor,
+                        &now,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+
+            sqlx::query(
+                "UPDATE debts SET current_balance_cents = 0, status = 'cancelled', updated_at = ? WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(&debt_id)
+            .execute(&mut *connection)
+            .await?;
+
+            let audit_id = audit::insert_for_entity_returning_id(
+                &mut *connection,
+                "debt_cancelled",
+                DEBT_ENTITY_TYPE,
+                &debt_id,
+                &actor,
+                Some(json!({
+                    "reason": &reason,
+                    "cancelledBalanceCents": previous_balance,
+                })),
+            )
+            .await?;
+
+            let reference_type = adjustment_id.as_ref().map(|_| "adjustment");
+            insert_balance_event(
+                &mut *connection,
+                &debt.customer_id,
+                &debt_id,
+                "debt_cancelled",
+                -previous_balance,
+                previous_balance,
+                0,
+                &now,
+                reference_type,
+                adjustment_id.as_deref(),
+                &audit_id,
+            )
+            .await?;
+
+            Ok(())
+        })
+    })
+    .await?;
+
+    load_debt(db, &debt_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("The debt could not be reloaded.".to_string()))
+}
+
 async fn load_debt(db: &Database, debt_id: &str) -> AppResult<Option<Debt>> {
     let query = format!("{DEBT_SELECT} WHERE d.id = ?");
     let row = sqlx::query(&query)
@@ -394,6 +884,165 @@ fn map_debt(row: &SqliteRow) -> AppResult<Debt> {
     })
 }
 
+struct LoadedDebt {
+    customer_id: String,
+    original_amount_cents: i64,
+    current_balance_cents: i64,
+    debt_date: String,
+    status: String,
+}
+
+async fn load_debt_for_update(
+    connection: &mut SqliteConnection,
+    debt_id: &str,
+) -> AppResult<LoadedDebt> {
+    let row = sqlx::query(
+        "SELECT customer_id, original_amount_cents, current_balance_cents, debt_date, status \
+         FROM debts WHERE id = ?",
+    )
+    .bind(debt_id)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Debt not found.".to_string()))?;
+
+    Ok(LoadedDebt {
+        customer_id: row.try_get("customer_id")?,
+        original_amount_cents: row.try_get("original_amount_cents")?,
+        current_balance_cents: row.try_get("current_balance_cents")?,
+        debt_date: row.try_get("debt_date")?,
+        status: row.try_get("status")?,
+    })
+}
+
+async fn count_allocations_ever(
+    connection: &mut SqliteConnection,
+    debt_id: &str,
+) -> AppResult<i64> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM payment_allocations WHERE debt_id = ?")
+            .bind(debt_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    Ok(count)
+}
+
+async fn has_valid_allocation(connection: &mut SqliteConnection, debt_id: &str) -> AppResult<bool> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM payment_allocations pa \
+         JOIN payments p ON p.id = pa.payment_id \
+         WHERE pa.debt_id = ? AND p.status = 'valid'",
+    )
+    .bind(debt_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    Ok(count > 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_adjustment(
+    connection: &mut SqliteConnection,
+    debt_id: &str,
+    adjustment_type: &str,
+    amount_cents: i64,
+    reason: &str,
+    previous_balance_cents: i64,
+    new_balance_cents: i64,
+    administrator: &str,
+    now: &str,
+) -> AppResult<String> {
+    let id = crypto::new_uuid()?;
+    sqlx::query(
+        "INSERT INTO financial_adjustments (id, debt_id, type, amount_cents, reason, previous_balance_cents, new_balance_cents, administrator, business_date, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(debt_id)
+    .bind(adjustment_type)
+    .bind(amount_cents)
+    .bind(reason)
+    .bind(previous_balance_cents)
+    .bind(new_balance_cents)
+    .bind(administrator)
+    .bind(crypto::business_date())
+    .bind(now)
+    .execute(&mut *connection)
+    .await?;
+
+    Ok(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_balance_event(
+    connection: &mut SqliteConnection,
+    customer_id: &str,
+    debt_id: &str,
+    event_type: &str,
+    balance_effect_cents: i64,
+    balance_before_cents: i64,
+    balance_after_cents: i64,
+    now: &str,
+    reference_type: Option<&str>,
+    reference_id: Option<&str>,
+    activity_log_id: &str,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO financial_events (id, customer_id, debt_id, payment_id, event_type, balance_effect_cents, balance_before_cents, balance_after_cents, business_date, occurred_at, reference_type, reference_id, activity_log_id) \
+         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(crypto::new_uuid()?)
+    .bind(customer_id)
+    .bind(debt_id)
+    .bind(event_type)
+    .bind(balance_effect_cents)
+    .bind(balance_before_cents)
+    .bind(balance_after_cents)
+    .bind(crypto::business_date())
+    .bind(now)
+    .bind(reference_type)
+    .bind(reference_id)
+    .bind(activity_log_id)
+    .execute(&mut *connection)
+    .await?;
+
+    Ok(())
+}
+
+fn clean_reason(reason: &str) -> AppResult<String> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::Validation("A reason is required.".to_string()));
+    }
+    if reason.chars().count() > MAX_REASON_LENGTH {
+        return Err(AppError::Validation(format!(
+            "The reason must be {MAX_REASON_LENGTH} characters or fewer."
+        )));
+    }
+    Ok(reason.to_string())
+}
+
+fn clean_guarantor_ids(guarantor_ids: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for id in guarantor_ids {
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if !cleaned.iter().any(|existing| existing == id) {
+            cleaned.push(id.to_string());
+        }
+    }
+    cleaned
+}
+
+fn status_for_balance(balance_cents: i64) -> &'static str {
+    if balance_cents == 0 { "paid" } else { "active" }
+}
+
+fn parse_stored_date(value: &str) -> AppResult<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| AppError::Internal("A stored date has an invalid format.".to_string()))
+}
+
 fn normalize_status(status: Option<&str>) -> AppResult<&'static str> {
     let status = status.unwrap_or("active").trim();
     match status {
@@ -466,16 +1115,7 @@ fn clean_debt_input(input: DebtInput) -> AppResult<DebtInput> {
     let description = clean_optional(input.description, MAX_DESCRIPTION_LENGTH, "description")?;
     let notes = clean_optional(input.notes, MAX_NOTES_LENGTH, "notes")?;
 
-    let mut guarantor_ids = Vec::new();
-    for id in input.guarantor_ids {
-        let id = id.trim();
-        if id.is_empty() {
-            continue;
-        }
-        if !guarantor_ids.iter().any(|existing| existing == id) {
-            guarantor_ids.push(id.to_string());
-        }
-    }
+    let guarantor_ids = clean_guarantor_ids(input.guarantor_ids);
 
     Ok(DebtInput {
         customer_id,
