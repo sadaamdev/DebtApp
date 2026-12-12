@@ -2,7 +2,7 @@
 
 Offline-first Windows desktop debt management application for HALAAL General Trading Company.
 
-Status: Milestone 3 (Authentication) complete — build, lint, format, and tests passing. Milestone 4 (Customers and guarantors) is next.
+Status: Milestone 4 (Customers and guarantors) complete — build, lint, format, and tests passing. Milestone 5 (Debts) is next.
 
 ## Overview
 

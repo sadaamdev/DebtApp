@@ -1,6 +1,6 @@
 # Milestone 4 — Customers and Guarantors Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver complete customer and guarantor management: validated CRUD, search and status filters, duplicate-name warnings, archive/restore rules, customer balance summaries from the backend, and profile shells with guarantor links.
 
@@ -59,7 +59,7 @@
 - Archive checks outstanding balance inside the same transaction and returns `Conflict("A customer with an outstanding balance cannot be archived.")` without writing. Restore clears `archived_at`.
 - Audit entity type is `customer`; details include at least the customer name.
 
-- [ ] **Step 1: Write failing customer integration tests**
+- [x] **Step 1: Write failing customer integration tests**
 
 Create `src-tauri/tests/customers.rs` with a temporary database helper, `SecurityState::new([9u8; 32].to_vec())`, and `auth::setup(...)` before each case. Cover:
 
@@ -89,16 +89,16 @@ async fn archive_requires_zero_outstanding_balance() // blocked at 300; succeeds
 async fn profile_includes_guarantors_linked_through_debts() // seed debt_guarantors link; profile.guarantors has it
 ```
 
-- [ ] **Step 2: Run the new tests and confirm they fail**
+- [x] **Step 2: Run the new tests and confirm they fail**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test customers`
 Expected: compile failure because `services::contacts` and `services::customers` do not exist.
 
-- [ ] **Step 3: Implement shared validation and customer service**
+- [x] **Step 3: Implement shared validation and customer service**
 
 Add `contacts.rs`, `customers.rs`, extend the audit helper, and export both modules from `services/mod.rs`. Use `auth::require_session` at the start of every public service function. Use `db.write_session` for mutations and require the archive balance check inside that transaction.
 
-- [ ] **Step 4: Run the customer tests**
+- [x] **Step 4: Run the customer tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test customers`
 Expected: all tests pass.
@@ -122,7 +122,7 @@ Expected: all tests pass.
 - Guarantors can be archived even while linked. No balance guard is applied.
 - Guarantor is never treated as liable: no outstanding total is presented as the guarantor's debt.
 
-- [ ] **Step 1: Write failing guarantor integration tests**
+- [x] **Step 1: Write failing guarantor integration tests**
 
 Create `src-tauri/tests/guarantors.rs` covering:
 
@@ -140,16 +140,16 @@ async fn list_search_and_status_filters_work()
 async fn profile_lists_linked_debts_and_distinct_customers()
 ```
 
-- [ ] **Step 2: Run the new tests and confirm they fail**
+- [x] **Step 2: Run the new tests and confirm they fail**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test guarantors`
 Expected: compile failure because `services::guarantors` does not exist.
 
-- [ ] **Step 3: Implement the guarantor service**
+- [x] **Step 3: Implement the guarantor service**
 
 Reuse `contacts::clean_contact`, `auth::require_session`, `audit::insert_for_entity`, and `db.write_session`. Audit entity type is `guarantor`.
 
-- [ ] **Step 4: Run the guarantor tests**
+- [x] **Step 4: Run the guarantor tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test guarantors`
 Expected: all tests pass.
@@ -168,20 +168,20 @@ Expected: all tests pass.
 
 Commands accept `State<'_, Database>` and `State<'_, SecurityState>`, delegate to the services, and accept nullable optional strings. `customer_create`/`customer_update` arguments are `name`, `phone`, `address`, `notes`; `guarantor_*` mirror them.
 
-- [ ] **Step 1: Add thin command handlers**
+- [x] **Step 1: Add thin command handlers**
 
 Build `ContactInput` from command arguments and call the matching service function. Do not duplicate validation or SQL in commands.
 
-- [ ] **Step 2: Register the commands**
+- [x] **Step 2: Register the commands**
 
 Add the modules to `commands/mod.rs` and all fourteen handlers to `tauri::generate_handler!` in `lib.rs`.
 
-- [ ] **Step 3: Verify the Rust boundary**
+- [x] **Step 3: Verify the Rust boundary**
 
 Run: `cargo check --manifest-path src-tauri/Cargo.toml`
 Expected: success.
 
-- [ ] **Step 4: Run all Rust tests**
+- [x] **Step 4: Run all Rust tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml`
 Expected: all unit and integration tests pass.
@@ -211,19 +211,19 @@ Expected: all unit and integration tests pass.
 - `/customers/:customerId` shows contact details, status, archive/restore, four summary figures from the backend, and linked guarantors. Debts/history remain a clearly labeled M5 placeholder.
 - Invalidations after mutations refresh list and profile queries.
 
-- [ ] **Step 1: Add money formatting and shared UI**
+- [x] **Step 1: Add money formatting and shared UI**
 
 Implement `money.ts`, `StatusBadge.tsx`, and `textarea.tsx` using existing design tokens.
 
-- [ ] **Step 2: Implement the customer API and pages**
+- [x] **Step 2: Implement the customer API and pages**
 
 Implement the list, form, and profile with TanStack Query. Use backend errors via `IpcError`; never calculate a balance in React.
 
-- [ ] **Step 3: Wire routes and navigation**
+- [x] **Step 3: Wire routes and navigation**
 
 Replace the customers placeholder with the real routes. Add a `Guarantors` navigation item with a suitable Lucide icon.
 
-- [ ] **Step 4: Verify TypeScript and production build**
+- [x] **Step 4: Verify TypeScript and production build**
 
 Run: `npm run build`
 Expected: success.
@@ -247,15 +247,15 @@ Expected: success.
 - `/guarantors/new` and `/guarantors/:guarantorId/edit` share a validated contact form.
 - `/guarantors/:guarantorId` shows contact details and linked debts with customer links, dates, balances, and status.
 
-- [ ] **Step 1: Implement the guarantor API and pages**
+- [x] **Step 1: Implement the guarantor API and pages**
 
 Follow the customer page structure and reuse `StatusBadge`, money formatting, buttons, inputs, and textarea.
 
-- [ ] **Step 2: Wire routes**
+- [x] **Step 2: Wire routes**
 
 Add list, create, profile, and edit routes. Keep customer and guarantor profile links working both ways.
 
-- [ ] **Step 3: Verify TypeScript and build**
+- [x] **Step 3: Verify TypeScript and build**
 
 Run: `npm run build`
 Expected: success.
@@ -270,11 +270,11 @@ Expected: success.
 
 **Interfaces:** Mock `@tauri-apps/api/core` exactly as the auth tests do; return unlocked auth status by default.
 
-- [ ] **Step 1: Update the router test navigation list**
+- [x] **Step 1: Update the router test navigation list**
 
 Add `Guarantors` to the expected sidebar links and keep the dashboard assertion.
 
-- [ ] **Step 2: Test customer workflows**
+- [x] **Step 2: Test customer workflows**
 
 Cover:
 - list renders backend names, formatted outstanding amounts, and overdue counts;
@@ -283,11 +283,11 @@ Cover:
 - duplicate-name warning appears, and `customer_create` is only called after confirmation;
 - profile summary renders backend totals and linked guarantors.
 
-- [ ] **Step 3: Test guarantor workflows**
+- [x] **Step 3: Test guarantor workflows**
 
 Cover list counts, create/update, archive while linked, and profile linked debts/customers.
 
-- [ ] **Step 4: Test money formatting and run the frontend suite**
+- [x] **Step 4: Test money formatting and run the frontend suite**
 
 Run: `npm test`
 Expected: all tests pass.
@@ -299,19 +299,19 @@ Expected: all tests pass.
 - Modify: `CHANGELOG.md`
 - Modify: `docs/superpowers/plans/2026-12-12-milestone-4-customers-guarantors.md`
 
-- [ ] **Step 1: Run the full gate**
+- [x] **Step 1: Run the full gate**
 
 Run: `npm run lint`, `npm run format:check`, `npm run build`, `npm test`, `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
-- [ ] **Step 2: Fix every failure**
+- [x] **Step 2: Fix every failure**
 
 Do not mark the milestone complete until every command exits successfully.
 
-- [ ] **Step 3: Update status evidence**
+- [x] **Step 3: Update status evidence**
 
 Set README status to Milestone 4 complete with Milestone 5 next. Add a Milestone 4 changelog section covering customer/guarantor CRUD, search, duplicate warnings, archive guards, profile summaries, read-only guarantor links, and test counts.
 
-- [ ] **Step 4: Check off this plan and record evidence**
+- [x] **Step 4: Check off this plan and record evidence**
 
 Mark every completed checkbox and summarize the passing commands and test counts.
 
@@ -323,3 +323,20 @@ Mark every completed checkbox and summarize the passing commands and test counts
 - Archived customers/guarantors must remain reachable through filters and profiles, and restoring must not alter financial history.
 - Guarantor links must never imply liability; profiles show linked debts but no guarantor balance total, and archiving a linked guarantor must succeed.
 - Summaries must match SQL after seeded debts and a valid payment; no frontend-computed balance is accepted as authoritative.
+
+## Execution Evidence
+
+Completed on 2026-12-12. Full gate:
+
+| Command | Result |
+| --- | --- |
+| `npm run lint` | pass |
+| `npm run format:check` | pass |
+| `npm run build` | pass |
+| `npm test` | 25 passed (6 files) |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` | pass |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | pass |
+| `cargo check --manifest-path src-tauri/Cargo.toml` | pass |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | 36 passed (7 unit, 9 auth, 8 customers, 8 database, 4 guarantors) |
+
+Commits on branch `milestone-4-customers-guarantors`: customer service, guarantor service, Tauri commands, customer/guarantor screens, and frontend tests.

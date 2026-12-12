@@ -37,12 +37,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Administrator display-name changes and audit entries for setup, unlock, lock, failed attempts, rate limiting, password changes, display-name changes, and recovery use
   - Typed IPC error layer, authentication gate, setup/login/recovery screens, administrator settings page, and sidebar lock control
   - Nine authentication integration tests plus rate-limit unit tests and fourteen frontend tests
+- Customers and guarantors (Milestone 4):
+  - Customer and guarantor CRUD with trimmed contact validation and optional digits-only phone normalization; names are not unique and phone numbers are never identity
+  - Case-insensitive name/phone search plus active, archived, and all status filters
+  - Duplicate-name warnings that require explicit confirmation and never merge or block distinct customers
+  - Archive guards: customers only at zero outstanding balance, guarantors at any time; restore keeps all history and no hard deletes are exposed
+  - Customer balance summaries computed only in Rust/SQL from debts and valid payment allocations, with active, paid, and overdue counts
+  - Guarantor profiles with read-only linked debts and distinct customers through `debt_guarantors`, presented without any guarantor liability total
+  - Entity-scoped audit entries for customer and guarantor create, update, archive, and restore operations
+  - Customer and guarantor list, create/edit, and profile screens backed by typed Tauri commands
+  - Eight customer and four guarantor integration tests plus eleven frontend tests (25 frontend tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
 Milestone 2 (Database) is complete: schema, transactions, and tests are passing.
 
 Milestone 3 (Authentication) is complete: setup, lock/unlock, rate limiting, inactivity expiry, recovery rotation, DPAPI round-trip, encrypted settings, and the authentication UI are all covered by passing tests.
+
+Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-name warnings, search and status filters, archive guards, backend balance summaries, and read-only guarantor links are covered by 36 Rust tests and 25 frontend tests.
 
 ## [0.1.0] - TBD
 
