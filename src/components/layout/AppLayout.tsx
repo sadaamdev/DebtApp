@@ -7,6 +7,7 @@ import {
   Receipt,
   Settings,
   Upload,
+  UserRoundCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -28,6 +29,7 @@ interface NavigationItem {
 const navigationItems: NavigationItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/customers", label: "Customers", icon: Users },
+  { to: "/guarantors", label: "Guarantors", icon: UserRoundCheck },
   { to: "/debts", label: "Debts", icon: Receipt },
   { to: "/payments", label: "Payments", icon: CreditCard },
   { to: "/import", label: "Import", icon: Upload },

@@ -5,11 +5,16 @@ import { AuthGate } from "@/features/auth/AuthGate";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RecoveryPage } from "@/features/auth/RecoveryPage";
 import { SetupPage } from "@/features/auth/SetupPage";
+import { CustomerFormPage } from "@/features/customers/CustomerFormPage";
+import { CustomerProfilePage } from "@/features/customers/CustomerProfilePage";
+import { CustomersPage } from "@/features/customers/CustomersPage";
+import { GuarantorFormPage } from "@/features/guarantors/GuarantorFormPage";
+import { GuarantorProfilePage } from "@/features/guarantors/GuarantorProfilePage";
+import { GuarantorsPage } from "@/features/guarantors/GuarantorsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
 
 const placeholderRoutes = [
-  { path: "/customers", title: "Customers" },
   { path: "/debts", title: "Debts" },
   { path: "/payments", title: "Payments" },
   { path: "/import", title: "Import" },
@@ -27,6 +32,14 @@ export function AppRouter() {
           <Route path="/recovery" element={<RecoveryPage />} />
           <Route element={<AppLayout />}>
             <Route index element={<PagePlaceholder title="Dashboard" />} />
+            <Route path="/customers" element={<CustomersPage />} />
+            <Route path="/customers/new" element={<CustomerFormPage />} />
+            <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
+            <Route path="/customers/:customerId/edit" element={<CustomerFormPage />} />
+            <Route path="/guarantors" element={<GuarantorsPage />} />
+            <Route path="/guarantors/new" element={<GuarantorFormPage />} />
+            <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />
+            <Route path="/guarantors/:guarantorId/edit" element={<GuarantorFormPage />} />
             {placeholderRoutes.map((route) => (
               <Route
                 key={route.path}
