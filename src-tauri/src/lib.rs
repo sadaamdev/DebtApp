@@ -80,6 +80,14 @@ pub fn run() {
             commands::guarantors::guarantor_update,
             commands::guarantors::guarantor_archive,
             commands::guarantors::guarantor_restore,
+            commands::debts::debts_list,
+            commands::debts::debt_get,
+            commands::debts::debt_create,
+            commands::debts::debt_update,
+            commands::debts::debt_correct_original,
+            commands::debts::debt_increase,
+            commands::debts::debt_decrease,
+            commands::debts::debt_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HALAAL Debt Manager");
