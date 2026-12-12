@@ -434,3 +434,77 @@ async fn failed_audit_insert_rolls_back_financial_transaction() {
         assert_eq!(count, 0, "expected {table} row to be rolled back");
     }
 }
+
+#[tokio::test]
+async fn correction_rows_are_excluded_from_the_balance_invariant() {
+    let (_temp_dir, database) = test_database().await;
+
+    database
+        .write_session::<(), _>(|connection: &mut SqliteConnection| {
+            Box::pin(async move {
+                insert_customer(connection, "cust-correct", "Correction Customer").await?;
+                sqlx::query(
+                    "INSERT INTO debts (id, customer_id, description, original_amount_cents, current_balance_cents, debt_date, due_date, status, source_type, recorded_business_date, import_batch_id, notes, created_at, updated_at) \
+                     VALUES ('debt-correct', 'cust-correct', NULL, 900, 900, '2026-01-01', NULL, 'active', 'new', '2026-01-01', NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                )
+                .execute(&mut *connection)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO financial_adjustments (id, debt_id, type, amount_cents, reason, previous_balance_cents, new_balance_cents, administrator, business_date, created_at) \
+                     VALUES ('adj-correct', 'debt-correct', 'original_amount_correction', -100, 'Corrected original amount', 1000, 900, 'Administrator', '2026-01-02', '2026-01-02T00:00:00Z')",
+                )
+                .execute(&mut *connection)
+                .await?;
+                Ok::<(), AppError>(())
+            })
+        })
+        .await
+        .expect("correction rows must not count against the balance invariant");
+
+    let balance: i64 =
+        sqlx::query_scalar("SELECT current_balance_cents FROM debts WHERE id = 'debt-correct'")
+            .fetch_one(database.pool())
+            .await
+            .expect("read corrected balance");
+    assert_eq!(balance, 900);
+}
+
+#[tokio::test]
+async fn correction_amounts_must_be_non_zero_and_match_the_balance_change() {
+    let (_temp_dir, database) = test_database().await;
+
+    database
+        .write_session::<(), _>(|connection: &mut SqliteConnection| {
+            Box::pin(async move {
+                insert_customer(
+                    connection,
+                    "cust-correct-check",
+                    "Correction Check Customer",
+                )
+                .await?;
+                sqlx::query(
+                    "INSERT INTO debts (id, customer_id, description, original_amount_cents, current_balance_cents, debt_date, due_date, status, source_type, recorded_business_date, import_batch_id, notes, created_at, updated_at) \
+                     VALUES ('debt-correct-check', 'cust-correct-check', NULL, 1000, 1000, '2026-01-01', NULL, 'active', 'new', '2026-01-01', NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                )
+                .execute(&mut *connection)
+                .await?;
+                Ok::<(), AppError>(())
+            })
+        })
+        .await
+        .expect("seed correction check debt");
+
+    assert_blocked(
+        &database,
+        "INSERT INTO financial_adjustments (id, debt_id, type, amount_cents, reason, previous_balance_cents, new_balance_cents, administrator, business_date, created_at) \
+         VALUES ('adj-zero', 'debt-correct-check', 'original_amount_correction', 0, 'Zero correction', 1000, 1000, 'Administrator', '2026-01-02', '2026-01-02T00:00:00Z')",
+    )
+    .await;
+
+    assert_blocked(
+        &database,
+        "INSERT INTO financial_adjustments (id, debt_id, type, amount_cents, reason, previous_balance_cents, new_balance_cents, administrator, business_date, created_at) \
+         VALUES ('adj-mismatch', 'debt-correct-check', 'original_amount_correction', -100, 'Mismatched correction', 1000, 800, 'Administrator', '2026-01-02', '2026-01-02T00:00:00Z')",
+    )
+    .await;
+}

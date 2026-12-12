@@ -14,7 +14,7 @@ Authoritative specification for money math. Implementation must match `Debt.md` 
 
 | Term | Definition |
 |---|---|
-| Charged amount | `original_amount_cents` plus the sum of signed financial adjustments |
+| Charged amount | `original_amount_cents` plus increase adjustments minus decrease adjustments; `original_amount_correction` rows are excluded because they update the original column |
 | Paid amount | Sum of allocations belonging to valid (non-reversed) payments |
 | Outstanding balance | Charged amount minus paid amount; never negative |
 | Active debt | Status `active` with outstanding balance greater than zero |
@@ -35,7 +35,7 @@ LEFT JOIN (
          SUM(CASE type
                WHEN 'increase' THEN amount_cents
                WHEN 'decrease' THEN -amount_cents
-               WHEN 'original_amount_correction' THEN amount_cents
+               ELSE 0
              END) AS delta
   FROM financial_adjustments
   GROUP BY debt_id
@@ -50,6 +50,8 @@ LEFT JOIN (
 WHERE d.current_balance_cents <>
       d.original_amount_cents + COALESCE(adj.delta, 0) - COALESCE(paid.paid, 0);
 ```
+
+`original_amount_correction` rows contribute zero because `original_amount_cents` already stores the corrected value; they are signed history rows.
 
 The status consistency queries in `DATABASE_SCHEMA.md` must also pass. A violation aborts the transaction.
 
@@ -120,7 +122,7 @@ Adjustments change what a customer is charged. Every adjustment stores: ID, cust
 |---|---|
 | increase | Amount greater than zero; new balance = previous + amount; charged increases |
 | decrease | Amount greater than zero; new balance = previous - amount; new balance must not be negative and the resulting charged amount must not fall below the paid amount |
-| original_amount_correction | Signed non-zero delta, positive or negative; allowed only while the debt has never had any allocation, including reversed allocations; updates `original_amount_cents` and records the delta; new balance must not be negative |
+| original_amount_correction | Signed non-zero delta, positive or negative; allowed only while the debt has never had any allocation, including reversed allocations; updates `original_amount_cents` and records the delta; excluded from the charged-amount sum; new balance must not be negative |
 
 Debt decreases cannot reduce the charged amount below the amount already paid. A debt with valid allocations cannot be cancelled; cancellation uses a decrease adjustment for the full remaining balance plus the `debt_cancelled` event.
 

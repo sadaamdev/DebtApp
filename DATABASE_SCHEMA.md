@@ -205,21 +205,21 @@ Reversal rows are immutable. A second reversal for the same payment is rejected 
 
 ### 3.8 `financial_adjustments`
 
-Recorded increases or decreases to a debt, with before/after balances.
+Recorded increases, decreases, or original-amount corrections to a debt, with before/after balances.
 
 | Column | Type | Constraints / Notes |
 | --- | --- | --- |
 | `id` | TEXT | PK, UUID |
 | `debt_id` | TEXT | NOT NULL, FK `debts(id)` ON DELETE RESTRICT |
-| `type` | TEXT | NOT NULL, `CHECK (type IN ('increase','decrease'))` |
-| `amount_cents` | INTEGER | NOT NULL, `CHECK (amount_cents > 0)` |
+| `type` | TEXT | NOT NULL, `CHECK (type IN ('increase','decrease','original_amount_correction'))` |
+| `amount_cents` | INTEGER | NOT NULL, `CHECK (amount_cents <> 0)`; positive for increase/decrease, signed for original_amount_correction |
 | `reason` | TEXT | NOT NULL, non-empty after trim |
 | `previous_balance_cents` | INTEGER | NOT NULL, `CHECK (previous_balance_cents >= 0)` |
 | `new_balance_cents` | INTEGER | NOT NULL, `CHECK (new_balance_cents >= 0)` |
 | `administrator` | TEXT | NOT NULL |
 | `business_date` | TEXT | NOT NULL, canonical `YYYY-MM-DD` |
 | `created_at` | TEXT | NOT NULL |
-| Check | — | `CHECK ((type = 'increase' AND new_balance_cents = previous_balance_cents + amount_cents) OR (type = 'decrease' AND new_balance_cents = previous_balance_cents - amount_cents))` |
+| Check | — | `CHECK ((type = 'increase' AND amount_cents > 0 AND new_balance_cents = previous_balance_cents + amount_cents) OR (type = 'decrease' AND amount_cents > 0 AND new_balance_cents = previous_balance_cents - amount_cents) OR (type = 'original_amount_correction' AND new_balance_cents = previous_balance_cents + amount_cents))` |
 
 Indexes: `idx_adjustments_debt (debt_id)`, `idx_adjustments_date (business_date)`.
 
@@ -227,6 +227,7 @@ Rules:
 
 - Every adjustment records reason, administrator, business date, and both balances.
 - A decrease may not take the balance below the amount already paid.
+- An original-amount correction is allowed only while the debt has never had any allocation, including reversed allocations. It updates `debts.original_amount_cents` in place and stores a signed delta here; the correction row is history and is excluded from the charged-amount sum to avoid double counting.
 - Adjustments are immutable.
 
 ### 3.9 `financial_events`
@@ -393,6 +394,8 @@ original_amount
 - sum(allocations of valid, non-reversed payments)
 ```
 
+`original_amount_correction` rows contribute zero to the adjustment sum because `original_amount_cents` already contains the corrected value. Including them would double count the correction.
+
 Verification query (must return zero rows):
 
 ```sql
@@ -403,7 +406,8 @@ WHERE d.current_balance_cents <> (
   + COALESCE((
       SELECT SUM(CASE fa.type
                    WHEN 'increase' THEN fa.amount_cents
-                   ELSE -fa.amount_cents
+                   WHEN 'decrease' THEN -fa.amount_cents
+                   ELSE 0
                  END)
       FROM financial_adjustments AS fa
       WHERE fa.debt_id = d.id

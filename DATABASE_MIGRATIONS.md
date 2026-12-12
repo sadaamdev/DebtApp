@@ -48,6 +48,10 @@ The initial migration creates the complete version 1 schema in one transaction:
 
 The migration uses `STRICT` tables unless a documented exception is required. Date-format checks use `date(value) = value` to enforce canonical `YYYY-MM-DD`.
 
+### Migration 0002 (`0002_original_amount_correction.sql`)
+
+Adds `original_amount_correction` to `financial_adjustments.type`, allows signed non-zero correction amounts, and rebuilds the table while preserving existing rows, indexes, and immutability triggers. Correction rows are history only: `debts.original_amount_cents` stores the corrected value, so the balance invariant excludes correction rows. Covered by `src-tauri/tests/migrations.rs` with a v1 schema containing an existing adjustment row.
+
 ## 5. Startup Sequence
 
 1. Open the SQLite pool with the configured pragmas (`WAL`, `foreign_keys = ON`, `busy_timeout`, `synchronous = FULL`).

@@ -86,11 +86,17 @@ impl Database {
 }
 
 pub async fn verify_invariant_on(connection: &mut SqliteConnection) -> AppResult<()> {
+    // Original-amount correction rows are history only: debts.original_amount_cents
+    // already holds the corrected value, so they contribute zero to the charged sum.
     let mismatched: i64 = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM debts AS d WHERE d.current_balance_cents <> (
             d.original_amount_cents
             + COALESCE((
-                SELECT SUM(CASE WHEN fa.type = 'increase' THEN fa.amount_cents ELSE -fa.amount_cents END)
+                SELECT SUM(CASE fa.type
+                             WHEN 'increase' THEN fa.amount_cents
+                             WHEN 'decrease' THEN -fa.amount_cents
+                             ELSE 0
+                           END)
                 FROM financial_adjustments AS fa
                 WHERE fa.debt_id = d.id
             ), 0)
