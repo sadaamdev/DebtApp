@@ -32,6 +32,26 @@ pub async fn insert_for_entity(
     administrator: &str,
     details: Option<Value>,
 ) -> AppResult<()> {
+    insert_for_entity_returning_id(
+        connection,
+        action,
+        entity_type,
+        entity_id,
+        administrator,
+        details,
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn insert_for_entity_returning_id(
+    connection: &mut SqliteConnection,
+    action: &str,
+    entity_type: &str,
+    entity_id: &str,
+    administrator: &str,
+    details: Option<Value>,
+) -> AppResult<String> {
     let details_json = match details {
         Some(value) => serde_json::to_string(&value).map_err(|error| {
             AppError::Internal(format!("Unable to serialize audit details: {error}"))
@@ -39,10 +59,11 @@ pub async fn insert_for_entity(
         None => "{}".to_string(),
     };
 
+    let id = crypto::new_uuid()?;
     sqlx::query(
         "INSERT INTO activity_logs (id, action, entity_type, entity_id, administrator, details_json, business_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(crypto::new_uuid()?)
+    .bind(&id)
     .bind(action)
     .bind(entity_type)
     .bind(entity_id)
@@ -53,5 +74,5 @@ pub async fn insert_for_entity(
     .execute(&mut *connection)
     .await?;
 
-    Ok(())
+    Ok(id)
 }

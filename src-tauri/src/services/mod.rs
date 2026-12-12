@@ -3,6 +3,7 @@ pub mod auth;
 pub mod contacts;
 pub mod crypto;
 pub mod customers;
+pub mod debts;
 pub mod dpapi;
 pub mod guarantors;
 pub mod settings_store;
