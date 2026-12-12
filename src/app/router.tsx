@@ -8,6 +8,8 @@ import { SetupPage } from "@/features/auth/SetupPage";
 import { CustomerFormPage } from "@/features/customers/CustomerFormPage";
 import { CustomerProfilePage } from "@/features/customers/CustomerProfilePage";
 import { CustomersPage } from "@/features/customers/CustomersPage";
+import { DebtFormPage } from "@/features/debts/DebtFormPage";
+import { DebtProfilePage } from "@/features/debts/DebtProfilePage";
 import { DebtsPage } from "@/features/debts/DebtsPage";
 import { GuarantorFormPage } from "@/features/guarantors/GuarantorFormPage";
 import { GuarantorProfilePage } from "@/features/guarantors/GuarantorProfilePage";
@@ -37,6 +39,9 @@ export function AppRouter() {
             <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
             <Route path="/customers/:customerId/edit" element={<CustomerFormPage />} />
             <Route path="/debts" element={<DebtsPage />} />
+            <Route path="/debts/new" element={<DebtFormPage />} />
+            <Route path="/debts/:debtId" element={<DebtProfilePage />} />
+            <Route path="/debts/:debtId/edit" element={<DebtFormPage />} />
             <Route path="/guarantors" element={<GuarantorsPage />} />
             <Route path="/guarantors/new" element={<GuarantorFormPage />} />
             <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />
