@@ -1,0 +1,186 @@
+# Testing Strategy - HALAAL Debt Manager
+
+Version 1.0 - Milestone 0
+
+This document defines how HALAAL Debt Manager is tested: what must be tested, at which layer, with which commands, and what evidence is required before a milestone is considered complete. It implements `Debt.md` section 17 and the engineering requirements in `Debt.md` section 22.
+
+## 1. Purpose and principles
+
+- Financial correctness is verified below the UI. Every rule that affects money, balances, allocations, receipts, audit records, or backups is tested in Rust against a real SQLite database with the production migrations applied.
+- Tests use synthetic data only. Real company records must never appear in tests, fixtures, examples, or screenshots until Milestone 11 is complete and a backup has been successfully restored on a second computer (`Debt.md` section 22.4).
+- A milestone is not complete until its required tests pass on Windows and the results are recorded in that milestone's summary.
+- Bugs in financial logic are fixed at the source. The UI must never compensate for a backend calculation error.
+- Tests are part of the change. A behavioral change without updated or added tests is incomplete.
+
+## 2. Test layers
+
+| Layer | Scope | Tooling | Location |
+|---|---|---|---|
+| Rust unit tests | Pure functions: money arithmetic, allocation ordering, validation helpers, receipt formatting, normalization | `cargo test` | `src-tauri/src/**` (`#[cfg(test)]`) |
+| Rust integration tests | Repositories, services, migrations, constraints, triggers, transactions, rollback, invariants, backup encryption | `cargo test` with a temporary database per test | `src-tauri/tests/` |
+| Frontend unit and component tests | Components, forms, validation messages, routing, stores, formatting | Vitest + React Testing Library | `src/**/*.test.ts(x)` |
+| End-to-end tests | Packaged Windows application: login, CRUD, payment, receipt, import, backup/restore | WebdriverIO + `tauri-driver` | `e2e/` |
+| Manual verification | Real printers, installer lifecycle, second-computer restore, visual checks | Checklist in section 9 | Physical Windows machine |
+
+The frontend layer never asserts an authoritative balance computed in TypeScript. It asserts that backend-provided values are displayed and that invalid input is rejected before submission. Tauri IPC boundaries are mocked in component tests.
+
+Playwright is not used for the desktop application because it cannot drive Tauri windows. It may only be used for browser-only tooling if such tooling is ever added.
+
+## 3. Commands
+
+From the repository root:
+
+```powershell
+npm test                            # Vitest + React Testing Library
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run build                       # TypeScript check + Vite production build
+cargo check --manifest-path src-tauri/Cargo.toml
+npm run test:e2e                    # WebdriverIO + tauri-driver (from Milestone 6)
+```
+
+Linting and formatting commands (`npm run lint`, `npm run format:check`) are added in Milestone 1 when ESLint and Prettier are configured; they join the run order in section 11.
+
+Rust integration tests create an isolated temporary database, apply the embedded migrations through `sqlx::migrate!`, and remove the database afterward. They never touch the application data directory and never reuse a developer's database.
+
+## 4. Test data and fixtures
+
+Fixtures live under `src-tauri/tests/fixtures/` and `e2e/fixtures/`. All values are synthetic.
+
+The canonical import sample contains exactly:
+
+| Customer | Debt | Phone | Guarantor |
+|---|---|---|---|
+| Test Customer A | $752 | (blank) | (blank) |
+| Test Customer B | $1,493 | 610000001 | Test Guarantor |
+| Test Customer B | $1,982 | 610000002 | (blank) |
+
+The expected imported total is **$4,227** across 3 debts. The two "Test Customer B" rows must remain separate customers because the UI cannot prove they are the same person; blanks must be stored as null, not as empty strings.
+
+Additional fixtures cover: a $500 debt with a $200 payment (tests 1-2), two debts owned by one customer for allocation ordering (tests 3 and 13), and a nearly exhausted balance for over-allocation tests (test 4). Backup fixtures are generated at test time, not committed, because each uses a random salt and nonce.
+
+## 5. Mandatory financial and behavioral tests
+
+These 17 scenarios are mandatory. They are the acceptance floor for the milestones that own them.
+
+| # | Scenario | Expected result | Milestone |
+|---|---|---|---|
+| 1 | $500 debt, $200 payment | Outstanding $300; debt partially paid | M6 |
+| 2 | Additional $300 payment on the same debt | Balance $0; status Paid | M6 |
+| 3 | One payment covering two debts | Allocations sum exactly to the payment; each debt reduced correctly | M6 |
+| 4 | Payment allocation exceeds a debt's outstanding | Entire payment rejected; nothing written | M6 |
+| 5 | Payment exceeds the customer's total outstanding | Rejected; nothing written | M6 |
+| 6 | Reversal of a valid payment | Balances restored to pre-payment values; reversal recorded once with reason | M6 |
+| 7 | Second reversal of the same payment | Rejected | M6 |
+| 8 | Audit insert fails during a payment transaction | Whole transaction rolls back; no payment, allocation, balance change, or audit row remains | M2 |
+| 9 | Same `request_id` submitted twice | Exactly one payment exists; second request returns the recorded result | M6 |
+| 10 | Cancel a debt with valid allocations | Rejected | M5 |
+| 11 | Decrease adjustment below amount already paid | Rejected | M5 |
+| 12 | Payment dated in the future, or before a covered debt's debt date | Rejected | M6 |
+| 13 | Allocation across debts | Oldest first by `debt_date`, then `created_at`, then `id` | M6 |
+| 14 | Import the canonical sample | Total exactly $4,227; blanks null; same-name customers separate | M8 |
+| 15 | Re-import the identical file | Blocked by file SHA-256; no rows written | M8 |
+| 16 | Imported payments | No receipts generated; excluded from "Collected today" | M8 |
+| 17 | Restore a backup | Balances, customers, debts, payments, events, and receipt numbers match; also verified on a second computer using the recovery passphrase | M10 |
+
+Test 8 is a schema-and-transaction test in Milestone 2 because it validates that audit failure aborts the transaction. Tests 10-11 are enforced by debt and adjustment services in Milestone 5 and re-run with the full suite. Tests 14-16 run against the import pipeline and its fixtures.
+
+## 6. Database reliability tests (`Debt.md` section 22.1)
+
+Every financial transaction test checks the balance invariant inside the transaction; a transaction that would leave the database inconsistent must fail and roll back.
+
+- Mid-transaction failure: force a constraint violation after some inserts and verify that no partial payment, allocation, adjustment, event, or audit row remains.
+- Process termination: kill the development application during repeated payment writes; on restart the database opens, `PRAGMA integrity_check` returns `ok`, and every balance matches the invariant.
+- WAL recovery: open a database with a live WAL file produced by an interrupted write; recovery must yield consistent committed data.
+- Corruption handling: a truncated or corrupt database fails closed with a clear error and no silent repair or data invention.
+- Migration safety: a fresh database runs all migrations; an upgrade fixture from the previous schema migrates forward; a failed migration leaves the database usable or restorable from its pre-migration backup.
+- Concurrency: two simultaneous payment attempts cannot over-allocate the same debt; `BEGIN IMMEDIATE` plus the application write lock is exercised by a test.
+- Backup integrity: backup creation writes to a temporary file, verifies read-back, and renames atomically; restore rejects a newer schema version and always creates a safety backup first.
+
+## 7. Per-milestone requirements
+
+| Milestone | Required evidence before completion |
+|---|---|
+| M1 Foundation | `npm run build`, `cargo check`, `cargo test`, lint, and format pass; app launches on Windows; shell routes and error boundary render |
+| M2 Database | All tables, constraints, indexes, triggers, migrations, invariant and rollback tests pass; test 8 passes; concurrent-write guard test passes |
+| M3 Authentication | First-run setup, unlock, wrong-password rate limit, inactivity lock, recovery code single use, new recovery code after reset, DPAPI key round-trip tests |
+| M4 Customers and guarantors | CRUD, validation, search, archive rules (D8), zero-balance enforcement, profile data loading tests |
+| M5 Debts | Create/edit validation, original amount correction only before allocations, cancellation rules, due-date rules, guarantor linking; tests 10-11 pass |
+| M6 Payments | Tests 1-7, 9, 12, 13 pass; allocation and idempotency tests; transaction rollback tests |
+| M7 Receipts | Receipt numbering including year rollover and gap check; A4 and 80mm output content; COPY and REVERSED flows; real-printer manual sign-off |
+| M8 Import | Tests 14-16 pass; malformed rows block the file with a downloadable error report; duplicate detection; single-transaction execution |
+| M9 Dashboard and reports | Dashboard metrics and report formulas match fixtures; exports match filters and totals; date-range behavior |
+| M10 Backup and restore | Test 17 passes; auto-backup retention (30), verification, restore safety backup, schema rejection, new-password offer, recovery-passphrase restore |
+| M11 QA and release | Full regression, E2E matrix, manual Windows checklist, clean install and upgrade, second-computer restore, performance targets |
+
+## 8. End-to-end scenarios
+
+Once payments and receipts exist (Milestone 6 onward), E2E tests cover:
+
+- First-run password setup, lock, unlock, and recovery reset with a new recovery code.
+- Create a customer and a guarantor; link the guarantor to a debt.
+- Create a debt, record a partial payment, record the balance-clearing payment, and verify status becomes Paid.
+- Reverse a payment and verify balances and audit display.
+- Attempt a prohibited action (archive a customer with debt, cancel a debt with allocations) and verify the message and unchanged state.
+- Record a multi-debt payment and verify oldest-first allocation and one receipt.
+- Import the canonical sample, verify $4,227, and confirm re-import is blocked.
+- Create a backup, change data, restore the backup, and verify exact balances.
+
+The full matrix runs in Milestone 11 against the packaged installer.
+
+## 9. Manual Windows checklist
+
+- [ ] A4 receipt prints correctly on a real printer (layout, page break, fonts, amounts).
+- [ ] 80mm thermal receipt prints correctly on a real printer.
+- [ ] 58mm receipt prints only when the installed driver supports it; otherwise documentation explains the limitation.
+- [ ] Reprint shows the same receipt number marked COPY.
+- [ ] Reversed receipt is marked REVERSED with the reversal date and reference.
+- [ ] Clean install, upgrade over a previous version, and uninstall behave as documented.
+- [ ] Second computer restores a backup with the recovery passphrase and matches all balances.
+- [ ] Application starts in under 3 seconds on the target machine with a representative dataset.
+- [ ] Layout is usable at 1366x768 and 1920x1080.
+- [ ] All core features work with the network disconnected.
+- [ ] Killing the app during idle and during a write leaves the database consistent on restart.
+
+Mark each item when verified and record the machine, printer models, and date in the milestone summary.
+
+## 10. Coverage expectations
+
+Coverage is targeted, not driven by a single global percentage threshold:
+
+- Core financial logic (allocation, balances, adjustments, reversal, cancellation, invariants): near-exhaustive branch coverage; every rule has at least one positive and one negative test.
+- Import validation, duplicate detection, and error reporting: every rejection path tested.
+- Backup, encryption, restore, authentication, and rate limiting: every failure mode tested.
+- UI rendering and forms: state and validation paths for critical screens; no attempt to exhaust trivial styling code.
+- A global coverage gate may be added later, but it must never lower the financial-critical expectations above.
+
+## 11. Run order and CI
+
+Local run order before committing:
+
+```powershell
+npm run lint
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml
+npm test
+```
+
+CI (Windows runner) runs the same order plus `npm run test:e2e` from Milestone 6. A failing financial test blocks the branch. E2E tests may be marked retry-once for flaky driver startup only; financial assertions are never retried differently from the first run.
+
+## 12. Definition of done
+
+A change is done when:
+
+- Required tests for the milestone pass and new behavior has tests.
+- `npm run build`, `cargo check`, `cargo test`, and `npm test` pass (plus lint and format once configured).
+- Financial invariants are checked inside the relevant transactions and the invariant test suite passes.
+- Failure paths (validation, rollback, rate limit, restore rejection) are tested, not only happy paths.
+- Documentation and `TESTING.md` are updated when behavior changes.
+- No real company data appears in test artifacts.
+
+## 13. Known constraints
+
+- End-to-end testing is Windows-only because `tauri-driver` and WebView2 are required.
+- Printer tests depend on hardware and drivers; they are manual and must be recorded with model names.
+- The canonical import fixture is synthetic; real imports are tested only with anonymized copies after M11 sign-off.
+- Startup and large-dataset timings are hardware-dependent; record the reference machine and dataset size.
+- SQLite rollback and process-kill behavior is tested on Windows; differences on other platforms are out of scope because the product is Windows-only.

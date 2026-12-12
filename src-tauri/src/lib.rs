@@ -1,0 +1,73 @@
+mod commands;
+pub mod db;
+pub mod error;
+mod repositories;
+pub mod services;
+mod settings;
+
+use std::sync::Mutex;
+
+use tauri::Manager;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+use crate::services::auth::SecurityState;
+use crate::services::crypto;
+use crate::settings::AppPaths;
+
+pub struct LogGuard(#[allow(dead_code)] Mutex<Option<WorkerGuard>>);
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let paths = AppPaths::resolve(app.handle())?;
+
+            let file_appender =
+                tracing_appender::rolling::daily(&paths.logs_dir, "halaal-debt-manager.log");
+            let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+
+            let registry = tracing_subscriber::registry().with(filter).with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(non_blocking)
+                    .with_ansi(false),
+            );
+
+            #[cfg(debug_assertions)]
+            let registry = registry.with(tracing_subscriber::fmt::layer());
+
+            registry.init();
+
+            tracing::info!("HALAAL Debt Manager started");
+
+            let database_path = std::path::Path::new(&paths.data_dir).join("debt-manager.db");
+            let database = tauri::async_runtime::block_on(db::Database::connect(&database_path))?;
+            let master_key =
+                tauri::async_runtime::block_on(crypto::initialize_security(&database))?;
+            let security = SecurityState::new(master_key);
+
+            app.manage(paths);
+            app.manage(LogGuard(Mutex::new(Some(guard))));
+            app.manage(database);
+            app.manage(security);
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app::get_app_info,
+            commands::auth::auth_status,
+            commands::auth::auth_activity,
+            commands::auth::auth_setup,
+            commands::auth::auth_unlock,
+            commands::auth::auth_lock,
+            commands::auth::auth_change_password,
+            commands::auth::auth_reset_with_recovery,
+            commands::auth::auth_change_display_name,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running HALAAL Debt Manager");
+}
