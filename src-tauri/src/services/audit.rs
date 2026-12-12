@@ -13,6 +13,25 @@ pub async fn insert(
     administrator: &str,
     details: Option<Value>,
 ) -> AppResult<()> {
+    insert_for_entity(
+        connection,
+        action,
+        ADMINISTRATOR_ENTITY_TYPE,
+        ADMINISTRATOR_ENTITY_ID,
+        administrator,
+        details,
+    )
+    .await
+}
+
+pub async fn insert_for_entity(
+    connection: &mut SqliteConnection,
+    action: &str,
+    entity_type: &str,
+    entity_id: &str,
+    administrator: &str,
+    details: Option<Value>,
+) -> AppResult<()> {
     let details_json = match details {
         Some(value) => serde_json::to_string(&value).map_err(|error| {
             AppError::Internal(format!("Unable to serialize audit details: {error}"))
@@ -25,8 +44,8 @@ pub async fn insert(
     )
     .bind(crypto::new_uuid()?)
     .bind(action)
-    .bind(ADMINISTRATOR_ENTITY_TYPE)
-    .bind(ADMINISTRATOR_ENTITY_ID)
+    .bind(entity_type)
+    .bind(entity_id)
     .bind(administrator)
     .bind(details_json)
     .bind(crypto::business_date())
