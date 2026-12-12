@@ -8,6 +8,7 @@ import { SetupPage } from "@/features/auth/SetupPage";
 import { CustomerFormPage } from "@/features/customers/CustomerFormPage";
 import { CustomerProfilePage } from "@/features/customers/CustomerProfilePage";
 import { CustomersPage } from "@/features/customers/CustomersPage";
+import { DebtsPage } from "@/features/debts/DebtsPage";
 import { GuarantorFormPage } from "@/features/guarantors/GuarantorFormPage";
 import { GuarantorProfilePage } from "@/features/guarantors/GuarantorProfilePage";
 import { GuarantorsPage } from "@/features/guarantors/GuarantorsPage";
@@ -15,7 +16,6 @@ import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
 
 const placeholderRoutes = [
-  { path: "/debts", title: "Debts" },
   { path: "/payments", title: "Payments" },
   { path: "/import", title: "Import" },
   { path: "/reports", title: "Reports" },
@@ -36,6 +36,7 @@ export function AppRouter() {
             <Route path="/customers/new" element={<CustomerFormPage />} />
             <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
             <Route path="/customers/:customerId/edit" element={<CustomerFormPage />} />
+            <Route path="/debts" element={<DebtsPage />} />
             <Route path="/guarantors" element={<GuarantorsPage />} />
             <Route path="/guarantors/new" element={<GuarantorFormPage />} />
             <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />
