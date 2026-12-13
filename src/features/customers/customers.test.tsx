@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
 import type { AuthStatus } from "@/features/auth/api";
+import type { Debt } from "@/features/debts/api";
 import type { Customer, CustomerProfile } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -251,6 +252,28 @@ describe("customers", () => {
       ],
     });
 
+    const customerDebt: Debt = {
+      id: "debt-1",
+      customerId: "cust-1",
+      customerName: "Acme Trading",
+      customerPhone: null,
+      description: "Tuition",
+      originalAmountCents: 45000,
+      currentBalanceCents: 15000,
+      paidCents: 30000,
+      debtDate: "2026-01-01",
+      dueDate: "2026-02-01",
+      status: "active",
+      sourceType: "new",
+      recordedBusinessDate: "2026-01-01",
+      notes: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      overdue: true,
+      guarantorCount: 1,
+      allocationCount: 1,
+    };
+
     invokeMock.mockImplementation(async (command) => {
       const auth = handleAuth(command);
       if (auth) {
@@ -258,6 +281,9 @@ describe("customers", () => {
       }
       if (command === "customer_get") {
         return data;
+      }
+      if (command === "debts_list") {
+        return [customerDebt];
       }
       throw new Error(`unexpected command: ${command}`);
     });
@@ -273,6 +299,22 @@ describe("customers", () => {
 
     const guarantorLink = screen.getByRole("link", { name: "Linked Guarantor" });
     expect(guarantorLink).toHaveAttribute("href", "#/guarantors/guar-1");
+
+    expect(await screen.findByRole("link", { name: "Tuition" })).toHaveAttribute(
+      "href",
+      "#/debts/debt-1",
+    );
+    expect(screen.getByText("$450.00")).toBeInTheDocument();
+    expect(screen.getByText("$150.00")).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("debts_list", {
+      search: null,
+      status: "all",
+      due: "any",
+      customerId: "cust-1",
+    });
+
+    const newDebtLink = screen.getByRole("link", { name: "New debt" });
+    expect(newDebtLink).toHaveAttribute("href", "#/debts/new?customerId=cust-1");
 
     expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
   });
