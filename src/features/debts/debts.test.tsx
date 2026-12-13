@@ -345,9 +345,7 @@ describe("debts", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Tuition" });
-    expect(
-      screen.getByRole("button", { name: "Correct original" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Correct original" })).toBeDisabled();
     expect(
       screen.getByText(/cannot change after a payment has been allocated/i),
     ).toBeInTheDocument();
@@ -374,9 +372,7 @@ describe("debts", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Tuition" });
 
-    const cancelCard = screen
-      .getByRole("heading", { name: "Cancel debt" })
-      .closest("div")!
+    const cancelCard = screen.getByRole("heading", { name: "Cancel debt" }).closest("div")!
       .parentElement as HTMLElement;
     const cancelButton = screen.getByRole("button", { name: "Cancel debt" });
 
@@ -384,10 +380,7 @@ describe("debts", () => {
     expect(await screen.findByText("A reason is required.")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("debt_cancel", expect.anything());
 
-    await user.type(
-      within(cancelCard).getByLabelText(/^Reason/),
-      "Resolved with the customer",
-    );
+    await user.type(within(cancelCard).getByLabelText(/^Reason/), "Resolved with the customer");
     await user.click(cancelButton);
 
     await waitFor(() =>

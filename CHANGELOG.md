@@ -47,6 +47,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Entity-scoped audit entries for customer and guarantor create, update, archive, and restore operations
   - Customer and guarantor list, create/edit, and profile screens backed by typed Tauri commands
   - Eight customer and four guarantor integration tests plus eleven frontend tests (25 frontend tests total)
+- Debts (Milestone 5):
+  - Validated debt creation with integer-cent amounts, no future debt dates, due-date ordering, optional description/notes, and deduplicated guarantor links
+  - Debt list with search, status (active/paid/cancelled/all), and due-date (any/overdue/has due date/no due date) filters, backend-computed paid amounts, overdue flags, guarantor counts, and allocation counts
+  - Metadata edits (description, due date, notes, guarantor links) with added/removed guarantor auditing; customer, debt date, and original amount are immutable
+  - Original-amount correction through migration 0002's signed `original_amount_correction` adjustment rows, allowed only before any payment allocation ever exists (reversed allocations still block), with a matching balance delta, `adjustment_increase`/`adjustment_decrease` event, and `debt_original_corrected` audit entry
+  - Increase/decrease adjustments with required reasons, `paid` at a zero balance, `active` otherwise, and complete adjustment, event, and audit history
+  - Cancellation with a required reason that rejects valid allocations, clears any remaining balance with a full-balance decrease adjustment, writes a `debt_cancelled` event, and keeps all history
+  - Eight thin Tauri commands, typed debt API, dollar-input parsing/formatting, debt list, form, and profile screens with action forms, and customer-profile debt history
+  - Ten debt integration tests plus nine frontend debt tests (49 Rust tests and 34 frontend tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -55,6 +64,8 @@ Milestone 2 (Database) is complete: schema, transactions, and tests are passing.
 Milestone 3 (Authentication) is complete: setup, lock/unlock, rate limiting, inactivity expiry, recovery rotation, DPAPI round-trip, encrypted settings, and the authentication UI are all covered by passing tests.
 
 Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-name warnings, search and status filters, archive guards, backend balance summaries, and read-only guarantor links are covered by 36 Rust tests and 25 frontend tests.
+
+Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 49 Rust tests and 34 frontend tests.
 
 ## [0.1.0] - TBD
 

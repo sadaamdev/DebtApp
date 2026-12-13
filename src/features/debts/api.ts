@@ -97,12 +97,7 @@ function emptyToNull(value: string): string | null {
 }
 
 export const debtsApi = {
-  list: (
-    search: string,
-    status: DebtStatusFilter,
-    due: DebtDueFilter,
-    customerId?: string,
-  ) =>
+  list: (search: string, status: DebtStatusFilter, due: DebtDueFilter, customerId?: string) =>
     invokeCommand<Debt[]>("debts_list", {
       search: emptyToNull(search),
       status,

@@ -43,7 +43,12 @@ export function CustomerProfilePage() {
   });
 
   const debtsQuery = useQuery({
-    queryKey: debtKeys.list({ search: "", status: "all", due: "any", customerId: customerId ?? null }),
+    queryKey: debtKeys.list({
+      search: "",
+      status: "all",
+      due: "any",
+      customerId: customerId ?? null,
+    }),
     queryFn: () => debtsApi.list("", "all", "any", customerId as string),
     enabled: Boolean(customerId),
   });
@@ -265,7 +270,9 @@ export function CustomerProfilePage() {
                     <td className="px-4 py-3 text-muted-foreground">{debt.debtDate}</td>
                     <td className="px-4 py-3">
                       <span
-                        className={debt.overdue ? "font-medium text-danger" : "text-muted-foreground"}
+                        className={
+                          debt.overdue ? "font-medium text-danger" : "text-muted-foreground"
+                        }
                       >
                         {debt.dueDate ?? "—"}
                         {debt.overdue ? " (overdue)" : ""}

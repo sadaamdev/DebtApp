@@ -6,13 +6,7 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/features/contacts/StatusBadge";
 import { IpcError } from "@/lib/ipc";
 import { formatCents } from "@/lib/money";
-import {
-  debtKeys,
-  debtsApi,
-  type Debt,
-  type DebtDueFilter,
-  type DebtStatusFilter,
-} from "./api";
+import { debtKeys, debtsApi, type Debt, type DebtDueFilter, type DebtStatusFilter } from "./api";
 
 function errorMessage(error: unknown): string | null {
   if (error instanceof IpcError) {
@@ -183,9 +177,7 @@ function DebtRow({ debt }: { debt: Debt }) {
           <span className="text-muted-foreground">—</span>
         )}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums">
-        {formatCents(debt.originalAmountCents)}
-      </td>
+      <td className="px-4 py-3 text-right tabular-nums">{formatCents(debt.originalAmountCents)}</td>
       <td className="px-4 py-3 text-right font-medium tabular-nums">
         {formatCents(debt.currentBalanceCents)}
       </td>

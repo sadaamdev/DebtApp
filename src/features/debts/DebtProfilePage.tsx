@@ -208,9 +208,7 @@ export function DebtProfilePage() {
             Back to debts
           </Link>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">
-              {debt.description ?? "Debt"}
-            </h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{debt.description ?? "Debt"}</h1>
             <StatusBadge status={debt.status} />
             {debt.overdue ? <StatusBadge status="overdue" /> : null}
           </div>
@@ -300,8 +298,8 @@ export function DebtProfilePage() {
       <section>
         <h2 className="mb-3 text-sm font-semibold">Debt actions</h2>
         <p className="mb-3 text-xs text-muted-foreground">
-          Every action records a reason, an adjustment, and a financial event. Cancellation
-          clears any remaining balance and marks the debt cancelled.
+          Every action records a reason, an adjustment, and a financial event. Cancellation clears
+          any remaining balance and marks the debt cancelled.
         </p>
         {cancelled ? (
           <p className="mb-3 rounded-md border border-border bg-secondary p-3 text-sm text-muted-foreground">
@@ -437,8 +435,7 @@ export function DebtProfilePage() {
                   {formatCents(event.balanceEffectCents)}
                 </span>
                 <span className="tabular-nums text-muted-foreground">
-                  {formatCents(event.balanceBeforeCents)} →{" "}
-                  {formatCents(event.balanceAfterCents)}
+                  {formatCents(event.balanceBeforeCents)} → {formatCents(event.balanceAfterCents)}
                 </span>
                 <span className="text-muted-foreground">
                   {event.businessDate} · {event.occurredAt}
@@ -452,13 +449,7 @@ export function DebtProfilePage() {
   );
 }
 
-function CancelAction({
-  debtId,
-  cancelled,
-}: {
-  debtId: string;
-  cancelled: boolean;
-}) {
+function CancelAction({ debtId, cancelled }: { debtId: string; cancelled: boolean }) {
   const [reason, setReason] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const cancel = useMutation({

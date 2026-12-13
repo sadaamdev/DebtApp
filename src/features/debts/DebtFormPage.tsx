@@ -74,8 +74,7 @@ export function DebtFormPage() {
   // Active guarantors are offered as checkboxes; guarantors already linked to
   // the debt stay listed (and removable) even if they were archived since.
   const linkedNotActive = (profileQuery.data?.guarantors ?? []).filter(
-    (guarantor) =>
-      !(guarantorsQuery.data ?? []).some((active) => active.id === guarantor.id),
+    (guarantor) => !(guarantorsQuery.data ?? []).some((active) => active.id === guarantor.id),
   );
   const guarantorChoices = [...(guarantorsQuery.data ?? []), ...linkedNotActive];
 
