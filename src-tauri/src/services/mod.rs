@@ -6,4 +6,5 @@ pub mod customers;
 pub mod debts;
 pub mod dpapi;
 pub mod guarantors;
+pub mod payments;
 pub mod settings_store;
