@@ -1204,3 +1204,170 @@ async fn concurrent_payments_cannot_over_allocate_one_debt() {
     assert_eq!(sequence, 1);
     database.verify_invariant().await.expect("verify invariant");
 }
+
+#[tokio::test]
+async fn test_09_duplicate_request_id_returns_the_recorded_payment() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let older = debts::create(
+        &database,
+        &state,
+        debt_input(&customer_id, 50000, &date_after(-10)),
+    )
+    .await
+    .expect("create older debt");
+    let newer = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
+        .await
+        .expect("create newer debt");
+
+    let first = payment_input(
+        "req-dup",
+        &customer_id,
+        &today,
+        60000,
+        "cash",
+        vec![(&older.id, 50000), (&newer.id, 10000)],
+    );
+    let first_profile = payments::record(&database, &state, first)
+        .await
+        .expect("record first payment");
+
+    let second = payment_input(
+        "req-dup",
+        &customer_id,
+        &today,
+        60000,
+        "cash",
+        vec![(&older.id, 50000), (&newer.id, 10000)],
+    );
+    let second_profile = payments::record(&database, &state, second)
+        .await
+        .expect("duplicate request returns the recorded payment");
+
+    assert_eq!(second_profile.payment.id, first_profile.payment.id);
+    assert_eq!(
+        second_profile.payment.receipt_number,
+        first_profile.payment.receipt_number
+    );
+
+    let reversed = payment_input(
+        "req-dup",
+        &customer_id,
+        &today,
+        60000,
+        "cash",
+        vec![(&newer.id, 10000), (&older.id, 50000)],
+    );
+    let reversed_profile = payments::record(&database, &state, reversed)
+        .await
+        .expect("reversed-order duplicate returns the recorded payment");
+    assert_eq!(reversed_profile.payment.id, first_profile.payment.id);
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 1);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        2
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        2
+    );
+
+    let current_year: i32 = today[..4].parse().expect("parse current year");
+    let sequence: i64 = sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+        .bind(current_year)
+        .fetch_one(database.pool())
+        .await
+        .expect("read receipt sequence");
+    assert_eq!(sequence, 1);
+}
+
+#[tokio::test]
+async fn duplicate_request_id_with_different_payload_is_rejected() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let older = debts::create(
+        &database,
+        &state,
+        debt_input(&customer_id, 50000, &date_after(-10)),
+    )
+    .await
+    .expect("create older debt");
+    let newer = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
+        .await
+        .expect("create newer debt");
+
+    let original = payment_input(
+        "req-dup",
+        &customer_id,
+        &today,
+        60000,
+        "cash",
+        vec![(&older.id, 50000), (&newer.id, 10000)],
+    );
+    payments::record(&database, &state, original)
+        .await
+        .expect("record original payment");
+
+    let different = payment_input(
+        "req-dup",
+        &customer_id,
+        &today,
+        30000,
+        "cash",
+        vec![(&older.id, 30000)],
+    );
+    let result = payments::record(&database, &state, different).await;
+    assert!(
+        matches!(result, Err(AppError::Conflict(_))),
+        "a reused request id with different details must be rejected"
+    );
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 1);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        2
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        2
+    );
+
+    let current_year: i32 = today[..4].parse().expect("parse current year");
+    let sequence: i64 = sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+        .bind(current_year)
+        .fetch_one(database.pool())
+        .await
+        .expect("read receipt sequence");
+    assert_eq!(sequence, 1);
+}

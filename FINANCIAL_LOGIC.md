@@ -170,7 +170,7 @@ Reversal does not delete the payment, its allocations, or the receipt.
 
 ## Idempotency
 
-`payments.request_id` is unique. A repeated request returns the existing payment result without creating a second payment or second receipt.
+`payments.request_id` is unique. A repeated request returns the existing payment result without creating a second payment or second receipt. A repeated request whose canonical payload (customer, payment date, amount, method, reference, notes, and allocation set) matches the recorded payment returns that result and writes nothing, including no receipt number; the allocation set is compared as a map, so submission order does not matter. Reusing a request ID with different details is rejected as a conflict: nothing is written and no receipt number is consumed.
 
 ## Financially Invalid States (must never commit)
 

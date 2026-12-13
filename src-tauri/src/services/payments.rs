@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -253,6 +253,27 @@ pub async fn record(db: &Database, state: &SecurityState, input: PaymentInput) -
 
     db.write_session(move |connection| {
         Box::pin(async move {
+            if let Some(existing_payment_id) =
+                find_by_request_id(&mut *connection, &request_id).await?
+            {
+                let existing = load_profile(&mut *connection, &existing_payment_id).await?;
+                if payload_matches(
+                    &existing,
+                    &customer_id,
+                    &payment_date,
+                    amount_cents,
+                    &method,
+                    reference.as_deref(),
+                    notes.as_deref(),
+                    &allocations,
+                ) {
+                    return Ok(existing);
+                }
+                return Err(AppError::Conflict(
+                    "This request ID was already used for a different payment.".to_string(),
+                ));
+            }
+
             let customer = sqlx::query("SELECT status FROM customers WHERE id = ?")
                 .bind(&customer_id)
                 .fetch_optional(&mut *connection)
@@ -445,17 +466,7 @@ pub async fn record(db: &Database, state: &SecurityState, input: PaymentInput) -
                 .await?;
             }
 
-            let payment = load_payment(&mut *connection, &payment_id)
-                .await?
-                .ok_or_else(|| AppError::Internal("The payment could not be reloaded.".to_string()))?;
-            let allocations = load_allocations(&mut *connection, &payment_id).await?;
-            let reversal = load_reversal(&mut *connection, &payment_id).await?;
-
-            Ok(PaymentProfile {
-                payment,
-                allocations,
-                reversal,
-            })
+            load_profile(&mut *connection, &payment_id).await
         })
     })
     .await
@@ -593,6 +604,68 @@ async fn insert_payment_event(
     .await?;
 
     Ok(())
+}
+
+async fn find_by_request_id(
+    connection: &mut SqliteConnection,
+    request_id: &str,
+) -> AppResult<Option<String>> {
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT id FROM payments WHERE request_id = ?")
+            .bind(request_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+    Ok(existing)
+}
+
+async fn load_profile(
+    connection: &mut SqliteConnection,
+    payment_id: &str,
+) -> AppResult<PaymentProfile> {
+    let payment = load_payment(&mut *connection, payment_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("The payment could not be reloaded.".to_string()))?;
+    let allocations = load_allocations(&mut *connection, payment_id).await?;
+    let reversal = load_reversal(&mut *connection, payment_id).await?;
+
+    Ok(PaymentProfile {
+        payment,
+        allocations,
+        reversal,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn payload_matches(
+    profile: &PaymentProfile,
+    customer_id: &str,
+    payment_date: &str,
+    amount_cents: i64,
+    method: &str,
+    reference: Option<&str>,
+    notes: Option<&str>,
+    allocations: &[PaymentAllocationInput],
+) -> bool {
+    if profile.payment.customer_id != customer_id
+        || profile.payment.payment_date != payment_date
+        || profile.payment.amount_cents != amount_cents
+        || profile.payment.method != method
+        || profile.payment.reference.as_deref() != reference
+        || profile.payment.notes.as_deref() != notes
+    {
+        return false;
+    }
+
+    let stored: HashMap<&str, i64> = profile
+        .allocations
+        .iter()
+        .map(|allocation| (allocation.debt_id.as_str(), allocation.amount_cents))
+        .collect();
+    let incoming: HashMap<&str, i64> = allocations
+        .iter()
+        .map(|allocation| (allocation.debt_id.as_str(), allocation.amount_cents))
+        .collect();
+    stored == incoming
 }
 
 async fn load_payment<'e, E>(executor: E, payment_id: &str) -> AppResult<Option<Payment>>
