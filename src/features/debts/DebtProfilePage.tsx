@@ -354,7 +354,7 @@ export function DebtProfilePage() {
                 Clears any remaining balance and marks the debt cancelled. History is kept.
               </p>
             </div>
-            <CancelAction debtId={debt.id} cancelled={cancelled} />
+            <CancelAction debtId={debt.id} cancelled={cancelled} onCancelled={invalidate} />
           </div>
         </div>
       </section>
@@ -449,11 +449,20 @@ export function DebtProfilePage() {
   );
 }
 
-function CancelAction({ debtId, cancelled }: { debtId: string; cancelled: boolean }) {
+function CancelAction({
+  debtId,
+  cancelled,
+  onCancelled,
+}: {
+  debtId: string;
+  cancelled: boolean;
+  onCancelled: () => void;
+}) {
   const [reason, setReason] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const cancel = useMutation({
     mutationFn: () => debtsApi.cancel(debtId, reason.trim()),
+    onSuccess: onCancelled,
   });
 
   const submit = (event: FormEvent<HTMLFormElement>) => {

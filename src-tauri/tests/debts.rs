@@ -697,6 +697,59 @@ async fn update_changes_metadata_and_guarantor_links_with_audit() {
 }
 
 #[tokio::test]
+async fn update_keeps_existing_archived_guarantor_links_and_allows_removal() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let customer_id = create_customer(&database, &state, "Archived Link Customer").await;
+    let guarantor_id = create_guarantor(&database, &state, "Linked Guarantor").await;
+    let debt_date = date_after(-10);
+    let mut input = debt_input(&customer_id, 1000, &debt_date);
+    input.guarantor_ids = vec![guarantor_id.clone()];
+    let debt = debts::create(&database, &state, input)
+        .await
+        .expect("create debt");
+    guarantors::archive(&database, &state, &guarantor_id)
+        .await
+        .expect("archive linked guarantor");
+
+    let updated = debts::update(
+        &database,
+        &state,
+        &debt.id,
+        DebtUpdateInput {
+            description: Some("Description after archive".to_string()),
+            due_date: None,
+            notes: None,
+            guarantor_ids: vec![guarantor_id.clone()],
+        },
+    )
+    .await
+    .expect("keep archived link while editing metadata");
+    assert_eq!(
+        updated.description.as_deref(),
+        Some("Description after archive")
+    );
+    assert_eq!(updated.guarantor_count, 1);
+
+    let removed = debts::update(
+        &database,
+        &state,
+        &debt.id,
+        DebtUpdateInput {
+            description: Some("Description after archive".to_string()),
+            due_date: None,
+            notes: None,
+            guarantor_ids: Vec::new(),
+        },
+    )
+    .await
+    .expect("remove archived link");
+    assert_eq!(removed.guarantor_count, 0);
+}
+
+#[tokio::test]
 async fn original_amount_corrections_require_no_allocations_ever() {
     let (_temp_dir, database) = test_database().await;
     let state = security_state();
@@ -881,6 +934,60 @@ async fn original_amount_corrections_require_no_allocations_ever() {
     )
     .await;
     assert!(matches!(result, Err(AppError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn correction_that_would_make_the_balance_negative_is_rejected() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let customer_id = create_customer(&database, &state, "Correction Floor Customer").await;
+    let debt_date = date_after(-30);
+    let debt = debts::create(
+        &database,
+        &state,
+        debt_input(&customer_id, 1000, &debt_date),
+    )
+    .await
+    .expect("create debt");
+    debts::decrease(&database, &state, &debt.id, 900, "Write-down")
+        .await
+        .expect("decrease to 100");
+
+    let result = debts::correct_original(&database, &state, &debt.id, 500, "Below balance").await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+
+    let profile = debts::get(&database, &state, &debt.id)
+        .await
+        .expect("load debt after rejected correction");
+    assert_eq!(profile.debt.original_amount_cents, 1000);
+    assert_eq!(profile.debt.current_balance_cents, 100);
+
+    let corrections: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM financial_adjustments WHERE debt_id = ? AND type = 'original_amount_correction'",
+    )
+    .bind(&debt.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("count correction adjustments");
+    assert_eq!(corrections, 0);
+    let adjustment_events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM financial_events WHERE debt_id = ? AND event_type IN ('adjustment_increase', 'adjustment_decrease')",
+    )
+    .bind(&debt.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("count adjustment events");
+    assert_eq!(adjustment_events, 1);
+    let correction_audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM activity_logs WHERE entity_id = ? AND action = 'debt_original_corrected'",
+    )
+    .bind(&debt.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("count correction audits");
+    assert_eq!(correction_audits, 0);
 }
 
 #[tokio::test]

@@ -390,4 +390,46 @@ describe("debts", () => {
       }),
     );
   });
+
+  it("cancel refreshes the profile and disables further actions", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/debts/debt-1";
+    let cancelled = false;
+
+    invokeMock.mockImplementation(async (command) => {
+      const auth = handleAuth(command);
+      if (auth) {
+        return auth;
+      }
+      if (command === "debt_get") {
+        return profile({
+          debt: debt({
+            status: cancelled ? "cancelled" : "active",
+            currentBalanceCents: cancelled ? 0 : 30000,
+          }),
+        });
+      }
+      if (command === "debt_cancel") {
+        cancelled = true;
+        return debt({ status: "cancelled", currentBalanceCents: 0 });
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    render(<App />);
+    await screen.findByRole("heading", { name: "Tuition" });
+    expect(
+      screen.queryByText("This debt is cancelled and can no longer be changed."),
+    ).not.toBeInTheDocument();
+
+    const cancelCard = screen.getByRole("heading", { name: "Cancel debt" }).closest("div")!
+      .parentElement as HTMLElement;
+    await user.type(within(cancelCard).getByLabelText(/^Reason/), "Resolved with the customer");
+    await user.click(screen.getByRole("button", { name: "Cancel debt" }));
+
+    expect(
+      await screen.findByText("This debt is cancelled and can no longer be changed."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel debt" })).toBeDisabled();
+  });
 });

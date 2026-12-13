@@ -336,20 +336,6 @@ pub async fn update(
                 }
             }
 
-            for guarantor_id in &guarantor_ids {
-                let guarantor = sqlx::query("SELECT status FROM guarantors WHERE id = ?")
-                    .bind(guarantor_id)
-                    .fetch_optional(&mut *connection)
-                    .await?
-                    .ok_or_else(|| AppError::NotFound("Guarantor not found.".to_string()))?;
-                let guarantor_status: String = guarantor.try_get("status")?;
-                if guarantor_status == "archived" {
-                    return Err(AppError::Conflict(
-                        "An archived guarantor cannot be linked to a debt.".to_string(),
-                    ));
-                }
-            }
-
             let existing: Vec<String> = sqlx::query_scalar(
                 "SELECT guarantor_id FROM debt_guarantors WHERE debt_id = ? ORDER BY guarantor_id",
             )
@@ -366,6 +352,20 @@ pub async fn update(
                 .filter(|id| !guarantor_ids.contains(id))
                 .cloned()
                 .collect();
+
+            for guarantor_id in &added {
+                let guarantor = sqlx::query("SELECT status FROM guarantors WHERE id = ?")
+                    .bind(guarantor_id)
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("Guarantor not found.".to_string()))?;
+                let guarantor_status: String = guarantor.try_get("status")?;
+                if guarantor_status == "archived" {
+                    return Err(AppError::Conflict(
+                        "An archived guarantor cannot be linked to a debt.".to_string(),
+                    ));
+                }
+            }
 
             let now = crypto::now_iso();
             for guarantor_id in &added {
@@ -468,7 +468,14 @@ pub async fn correct_original(
 
             let difference = new_original_amount_cents - debt.original_amount_cents;
             let previous_balance = debt.current_balance_cents;
-            let new_balance = previous_balance + difference;
+            let Some(new_balance) = previous_balance
+                .checked_add(difference)
+                .filter(|balance| *balance >= 0)
+            else {
+                return Err(AppError::Conflict(
+                    "The correction cannot make the balance negative.".to_string(),
+                ));
+            };
             let now = crypto::now_iso();
 
             let adjustment_id = insert_adjustment(

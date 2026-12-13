@@ -55,7 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Increase/decrease adjustments with required reasons, `paid` at a zero balance, `active` otherwise, and complete adjustment, event, and audit history
   - Cancellation with a required reason that rejects valid allocations, clears any remaining balance with a full-balance decrease adjustment, writes a `debt_cancelled` event, and keeps all history
   - Eight thin Tauri commands, typed debt API, dollar-input parsing/formatting, debt list, form, and profile screens with action forms, and customer-profile debt history
-  - Ten debt integration tests plus nine frontend debt tests (49 Rust tests and 34 frontend tests total)
+  - Twelve debt integration tests and 35 frontend tests across 7 files (51 Rust tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -65,7 +65,7 @@ Milestone 3 (Authentication) is complete: setup, lock/unlock, rate limiting, ina
 
 Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-name warnings, search and status filters, archive guards, backend balance summaries, and read-only guarantor links are covered by 36 Rust tests and 25 frontend tests.
 
-Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 49 Rust tests and 34 frontend tests.
+Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 51 Rust tests and 35 frontend tests.
 
 ## [0.1.0] - TBD
 
