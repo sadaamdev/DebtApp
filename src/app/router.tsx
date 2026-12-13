@@ -14,11 +14,11 @@ import { DebtsPage } from "@/features/debts/DebtsPage";
 import { GuarantorFormPage } from "@/features/guarantors/GuarantorFormPage";
 import { GuarantorProfilePage } from "@/features/guarantors/GuarantorProfilePage";
 import { GuarantorsPage } from "@/features/guarantors/GuarantorsPage";
+import { PaymentsPage } from "@/features/payments/PaymentsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
 
 const placeholderRoutes = [
-  { path: "/payments", title: "Payments" },
   { path: "/import", title: "Import" },
   { path: "/reports", title: "Reports" },
   { path: "/backup", title: "Backup" },
@@ -42,6 +42,7 @@ export function AppRouter() {
             <Route path="/debts/new" element={<DebtFormPage />} />
             <Route path="/debts/:debtId" element={<DebtProfilePage />} />
             <Route path="/debts/:debtId/edit" element={<DebtFormPage />} />
+            <Route path="/payments" element={<PaymentsPage />} />
             <Route path="/guarantors" element={<GuarantorsPage />} />
             <Route path="/guarantors/new" element={<GuarantorFormPage />} />
             <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />

@@ -6,6 +6,8 @@ const statusStyles: Record<string, string> = {
   paid: "border-primary/40 bg-primary/10 text-primary",
   cancelled: "border-border bg-secondary text-muted-foreground",
   overdue: "border-danger/40 bg-danger/10 text-danger",
+  valid: "border-success/40 bg-success/10 text-success",
+  reversed: "border-danger/40 bg-danger/10 text-danger",
 };
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {
