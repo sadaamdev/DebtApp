@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, Pencil, Plus, RotateCcw } from "lucide-react";
+import { Archive, ArrowLeft, Banknote, Pencil, Plus, RotateCcw } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
@@ -213,12 +213,22 @@ export function CustomerProfilePage() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold">Debt history</h2>
           {customer.status === "active" ? (
-            <Button asChild variant="outline" size="sm">
-              <Link to={`/debts/new?customerId=${customer.id}`}>
-                <Plus aria-hidden="true" />
-                New debt
-              </Link>
-            </Button>
+            <div className="flex items-center gap-2">
+              {summary.outstandingCents > 0 ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/payments/new?customerId=${customer.id}`}>
+                    <Banknote aria-hidden="true" />
+                    Record payment
+                  </Link>
+                </Button>
+              ) : null}
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/debts/new?customerId=${customer.id}`}>
+                  <Plus aria-hidden="true" />
+                  New debt
+                </Link>
+              </Button>
+            </div>
           ) : null}
         </div>
         {debtsQuery.isPending ? (

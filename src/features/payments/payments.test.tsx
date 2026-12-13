@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
 import type { AuthStatus } from "@/features/auth/api";
-import type { Payment } from "./api";
+import type { Customer } from "@/features/customers/api";
+import type { AllocationSuggestion, Payment, PaymentProfile } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -40,6 +41,71 @@ function payment(overrides: Partial<Payment> = {}): Payment {
     allocationCount: 1,
     ...overrides,
   };
+}
+
+function customer(overrides: Partial<Customer> = {}): Customer {
+  return {
+    id: "cust-1",
+    name: "Acme Trading",
+    phone: null,
+    address: null,
+    notes: null,
+    status: "active",
+    archivedAt: null,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    outstandingCents: 80000,
+    activeDebtCount: 2,
+    overdueDebtCount: 0,
+    ...overrides,
+  };
+}
+
+function suggestion(
+  debtId: string,
+  description: string,
+  suggestedAmountCents: number,
+): AllocationSuggestion {
+  return {
+    debtId,
+    description,
+    debtDate: "2026-01-01",
+    currentBalanceCents: suggestedAmountCents,
+    suggestedAmountCents,
+  };
+}
+
+function recordedProfile(): PaymentProfile {
+  return {
+    payment: payment({ id: "pay-recorded" }),
+    allocations: [],
+    reversal: null,
+  };
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function mockFormCommands(allocations: AllocationSuggestion[]) {
+  invokeMock.mockImplementation(async (command) => {
+    if (command === "auth_status" || command === "auth_activity") {
+      return unlockedStatus;
+    }
+    if (command === "customers_list") {
+      return [customer()];
+    }
+    if (command === "payment_suggest_allocations") {
+      return allocations;
+    }
+    if (command === "payment_record") {
+      return recordedProfile();
+    }
+    throw new Error(`unexpected command: ${command}`);
+  });
 }
 
 describe("payments", () => {
@@ -86,5 +152,90 @@ describe("payments", () => {
         customerId: null,
       });
     });
+  });
+
+  it("auto-allocates oldest first and submits parsed cents", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/new";
+    mockFormCommands([
+      suggestion("debt-old", "Tuition", 50000),
+      suggestion("debt-new", "Books", 10000),
+    ]);
+
+    render(<App />);
+
+    await screen.findByRole("option", { name: /Acme Trading/ });
+    await user.selectOptions(screen.getByLabelText("Customer"), "cust-1");
+    await user.type(screen.getByLabelText("Amount (USD)"), "600.00");
+
+    const tuitionRow = await screen.findByLabelText("Allocate to Tuition");
+    expect(tuitionRow).toHaveValue("500.00");
+    expect(screen.getByLabelText("Allocate to Books")).toHaveValue("100.00");
+
+    await user.click(screen.getByRole("button", { name: "Record payment" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("payment_record", {
+        requestId: expect.any(String),
+        customerId: "cust-1",
+        paymentDate: todayIsoDate(),
+        amountCents: 60000,
+        method: "cash",
+        reference: null,
+        notes: null,
+        allocations: [
+          { debtId: "debt-old", amountCents: 50000 },
+          { debtId: "debt-new", amountCents: 10000 },
+        ],
+      });
+    });
+  });
+
+  it("requires a reference for Other", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/new";
+    mockFormCommands([]);
+
+    render(<App />);
+
+    await screen.findByRole("option", { name: /Acme Trading/ });
+    await user.selectOptions(screen.getByLabelText("Customer"), "cust-1");
+    await user.type(screen.getByLabelText("Amount (USD)"), "200.00");
+    await user.selectOptions(screen.getByLabelText("Method"), "other");
+
+    await user.click(screen.getByRole("button", { name: "Record payment" }));
+
+    expect(
+      screen.getByText("A reference is required for the Other method."),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("payment_record", expect.anything());
+  });
+
+  it("blocks allocations that do not sum to the payment amount", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/new";
+    mockFormCommands([
+      suggestion("debt-old", "Tuition", 50000),
+      suggestion("debt-new", "Books", 10000),
+    ]);
+
+    render(<App />);
+
+    await screen.findByRole("option", { name: /Acme Trading/ });
+    await user.selectOptions(screen.getByLabelText("Customer"), "cust-1");
+    await user.type(screen.getByLabelText("Amount (USD)"), "600.00");
+
+    const tuitionRow = await screen.findByLabelText("Allocate to Tuition");
+    expect(tuitionRow).toHaveValue("500.00");
+
+    await user.clear(tuitionRow);
+    await user.type(tuitionRow, "400.00");
+
+    await user.click(screen.getByRole("button", { name: "Record payment" }));
+
+    expect(
+      screen.getByText("The allocation amounts must equal the payment amount."),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("payment_record", expect.anything());
   });
 });

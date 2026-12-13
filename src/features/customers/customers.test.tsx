@@ -316,6 +316,9 @@ describe("customers", () => {
     const newDebtLink = screen.getByRole("link", { name: "New debt" });
     expect(newDebtLink).toHaveAttribute("href", "#/debts/new?customerId=cust-1");
 
+    const recordPaymentLink = screen.getByRole("link", { name: "Record payment" });
+    expect(recordPaymentLink).toHaveAttribute("href", "#/payments/new?customerId=cust-1");
+
     expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
   });
 });
