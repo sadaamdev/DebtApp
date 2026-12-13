@@ -1297,6 +1297,178 @@ async fn test_09_duplicate_request_id_returns_the_recorded_payment() {
     assert_eq!(sequence, 1);
 }
 
+async fn setup_paid_debt() -> (TempDir, Database, SecurityState, String, String, String) {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+    let input = payment_input(
+        "req-full",
+        &customer_id,
+        &today,
+        50000,
+        "cash",
+        vec![(&debt.id, 50000)],
+    );
+    let profile = payments::record(&database, &state, input)
+        .await
+        .expect("record full payment");
+    (
+        _temp_dir,
+        database,
+        state,
+        debt.id,
+        profile.payment.id,
+        today,
+    )
+}
+
+#[tokio::test]
+async fn test_06_reversal_restores_balances_and_records_once() {
+    let (_temp_dir, database, state, debt_id, payment_id, today) = setup_paid_debt().await;
+
+    let profile = payments::reverse(&database, &state, &payment_id, "Wrong allocation")
+        .await
+        .expect("reverse payment");
+
+    assert_eq!(profile.payment.status, "reversed");
+    assert!(profile.payment.reversed_at.is_some());
+    let expected_receipt = format!("RCPT-{}-000001", &today[..4]);
+    assert_eq!(
+        profile.payment.receipt_number.as_deref(),
+        Some(expected_receipt.as_str())
+    );
+
+    assert_eq!(debt_balance(&database, &debt_id).await, 50000);
+    assert_eq!(debt_status(&database, &debt_id).await, "active");
+
+    let allocation = sqlx::query(
+        "SELECT amount_cents, previous_balance_cents, new_balance_cents FROM payment_allocations WHERE payment_id = ?",
+    )
+    .bind(&payment_id)
+    .fetch_one(database.pool())
+    .await
+    .expect("read allocation");
+    let amount: i64 = allocation.try_get("amount_cents").expect("amount");
+    let previous: i64 = allocation.try_get("previous_balance_cents").expect("previous");
+    let new_balance: i64 = allocation.try_get("new_balance_cents").expect("new");
+    assert_eq!((amount, previous, new_balance), (50000, 50000, 0));
+
+    let reversal = sqlx::query(
+        "SELECT reason, reversed_business_date, administrator FROM payment_reversals WHERE payment_id = ?",
+    )
+    .bind(&payment_id)
+    .fetch_one(database.pool())
+    .await
+    .expect("read reversal row");
+    let reason: String = reversal.try_get("reason").expect("reason");
+    let business_date: String = reversal
+        .try_get("reversed_business_date")
+        .expect("business date");
+    let administrator: String = reversal.try_get("administrator").expect("administrator");
+    assert_eq!(reason, "Wrong allocation");
+    assert_eq!(business_date, today);
+    assert_eq!(administrator, "Owner");
+
+    let event = sqlx::query(
+        "SELECT balance_effect_cents, business_date FROM financial_events WHERE event_type = 'payment_reversed'",
+    )
+    .fetch_one(database.pool())
+    .await
+    .expect("read reversal event");
+    let effect: i64 = event.try_get("balance_effect_cents").expect("effect");
+    let event_date: String = event.try_get("business_date").expect("event date");
+    assert_eq!(effect, 50000);
+    assert_eq!(event_date, today);
+
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.reversed'"
+        )
+        .await,
+        1
+    );
+
+    let reloaded = payments::get(&database, &state, &payment_id)
+        .await
+        .expect("reload profile");
+    let reversal = reloaded.reversal.expect("reversal row on profile");
+    assert_eq!(reversal.reason, "Wrong allocation");
+    assert_eq!(reversal.administrator, "Owner");
+
+    database.verify_invariant().await.expect("verify invariant");
+}
+
+#[tokio::test]
+async fn test_07_second_reversal_is_rejected() {
+    let (_temp_dir, database, state, debt_id, payment_id, _today) = setup_paid_debt().await;
+
+    payments::reverse(&database, &state, &payment_id, "Wrong allocation")
+        .await
+        .expect("first reversal");
+
+    let second = payments::reverse(&database, &state, &payment_id, "Second attempt").await;
+    assert!(matches!(second, Err(AppError::Conflict(_))));
+
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_reversals").await,
+        1
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_reversed'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(debt_balance(&database, &debt_id).await, 50000);
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.reversed'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn reverse_requires_a_reason_and_a_valid_payment() {
+    let (_temp_dir, database, state, _debt_id, payment_id, _today) = setup_paid_debt().await;
+
+    let blank = payments::reverse(&database, &state, &payment_id, "   ").await;
+    assert!(matches!(blank, Err(AppError::Validation(_))));
+
+    let missing = payments::reverse(&database, &state, "missing-payment", "Reason").await;
+    assert!(matches!(missing, Err(AppError::NotFound(_))));
+
+    payments::reverse(&database, &state, &payment_id, "Wrong allocation")
+        .await
+        .expect("valid reversal");
+
+    let repeat = payments::reverse(&database, &state, &payment_id, "Again").await;
+    assert!(matches!(repeat, Err(AppError::Conflict(_))));
+
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_reversals").await,
+        1
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.reversed'"
+        )
+        .await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn duplicate_request_id_with_different_payload_is_rejected() {
     let (_temp_dir, database) = test_database().await;

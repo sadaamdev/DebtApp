@@ -39,6 +39,7 @@ const MAX_RECEIPT_VALUE: i64 = 999_999;
 pub const MAX_REFERENCE_LENGTH: usize = 255;
 pub const MAX_NOTES_LENGTH: usize = 2000;
 pub const MAX_REQUEST_ID_LENGTH: usize = 100;
+const MAX_REASON_LENGTH: usize = 500;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -453,10 +454,11 @@ pub async fn record(db: &Database, state: &SecurityState, input: PaymentInput) -
                     })?;
                 insert_payment_event(
                     &mut *connection,
+                    "payment_allocated",
                     &customer_id,
                     &target.debt_id,
                     &payment_id,
-                    target.amount_cents,
+                    -target.amount_cents,
                     target.balance_cents,
                     balance_after,
                     &payment_date,
@@ -470,6 +472,129 @@ pub async fn record(db: &Database, state: &SecurityState, input: PaymentInput) -
         })
     })
     .await
+}
+
+pub async fn reverse(
+    db: &Database,
+    state: &SecurityState,
+    payment_id: &str,
+    reason: &str,
+) -> AppResult<PaymentProfile> {
+    let actor = auth::require_session(db, state).await?;
+    let reason = clean_reason(reason)?;
+    let payment_id = payment_id.trim().to_string();
+
+    db.write_session(move |connection| {
+        Box::pin(async move {
+            let payment = load_payment(&mut *connection, &payment_id)
+                .await?
+                .ok_or_else(|| AppError::NotFound("Payment not found.".to_string()))?;
+            if payment.status != "valid" {
+                return Err(AppError::Conflict(
+                    "Only a valid payment can be reversed.".to_string(),
+                ));
+            }
+            let allocations = load_allocations(&mut *connection, &payment_id).await?;
+
+            let now = crypto::now_iso();
+            let reversed_business_date = crypto::business_date();
+
+            let updated_rows = sqlx::query(
+                "UPDATE payments SET status = 'reversed', reversed_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(&now)
+            .bind(&payment_id)
+            .execute(&mut *connection)
+            .await?
+            .rows_affected();
+            if updated_rows != 1 {
+                return Err(AppError::Internal(
+                    "The payment could not be reversed.".to_string(),
+                ));
+            }
+
+            sqlx::query(
+                "INSERT INTO payment_reversals (id, payment_id, reason, reversed_business_date, administrator, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(crypto::new_uuid()?)
+            .bind(&payment_id)
+            .bind(&reason)
+            .bind(&reversed_business_date)
+            .bind(&actor)
+            .bind(&now)
+            .execute(&mut *connection)
+            .await?;
+
+            let audit_id = audit::insert_for_entity_returning_id(
+                &mut *connection,
+                "payment.reversed",
+                PAYMENT_ENTITY_TYPE,
+                &payment_id,
+                &actor,
+                Some(json!({
+                    "reason": reason,
+                    "reversedBusinessDate": reversed_business_date,
+                    "amountCents": payment.amount_cents,
+                    "allocationCount": allocations.len(),
+                })),
+            )
+            .await?;
+
+            for allocation in &allocations {
+                let current_balance: i64 =
+                    sqlx::query_scalar("SELECT current_balance_cents FROM debts WHERE id = ?")
+                        .bind(&allocation.debt_id)
+                        .fetch_one(&mut *connection)
+                        .await?;
+                let restored_balance = current_balance
+                    .checked_add(allocation.amount_cents)
+                    .ok_or_else(|| {
+                        AppError::Internal("The reversal balance arithmetic overflowed.".to_string())
+                    })?;
+                sqlx::query(
+                    "UPDATE debts SET current_balance_cents = ?, status = 'active', updated_at = ? WHERE id = ?",
+                )
+                .bind(restored_balance)
+                .bind(&now)
+                .bind(&allocation.debt_id)
+                .execute(&mut *connection)
+                .await?;
+
+                insert_payment_event(
+                    &mut *connection,
+                    "payment_reversed",
+                    &payment.customer_id,
+                    &allocation.debt_id,
+                    &payment_id,
+                    allocation.amount_cents,
+                    current_balance,
+                    restored_balance,
+                    &reversed_business_date,
+                    &now,
+                    &audit_id,
+                )
+                .await?;
+            }
+
+            load_profile(&mut *connection, &payment_id).await
+        })
+    })
+    .await
+}
+
+fn clean_reason(reason: &str) -> AppResult<String> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::Validation("A reason is required.".to_string()));
+    }
+    if reason.chars().count() > MAX_REASON_LENGTH {
+        return Err(AppError::Validation(format!(
+            "The reason must be {MAX_REASON_LENGTH} characters or fewer."
+        )));
+    }
+    Ok(reason.to_string())
 }
 
 fn clean_payment_input(input: PaymentInput) -> AppResult<PaymentInput> {
@@ -575,10 +700,11 @@ fn clean_payment_input(input: PaymentInput) -> AppResult<PaymentInput> {
 #[allow(clippy::too_many_arguments)]
 async fn insert_payment_event(
     connection: &mut SqliteConnection,
+    event_type: &str,
     customer_id: &str,
     debt_id: &str,
     payment_id: &str,
-    amount_cents: i64,
+    balance_effect_cents: i64,
     balance_before_cents: i64,
     balance_after_cents: i64,
     business_date: &str,
@@ -587,13 +713,14 @@ async fn insert_payment_event(
 ) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO financial_events (id, customer_id, debt_id, payment_id, event_type, balance_effect_cents, balance_before_cents, balance_after_cents, business_date, occurred_at, reference_type, reference_id, activity_log_id) \
-         VALUES (?, ?, ?, ?, 'payment_allocated', ?, ?, ?, ?, ?, 'payment', ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'payment', ?, ?)",
     )
     .bind(crypto::new_uuid()?)
     .bind(customer_id)
     .bind(debt_id)
     .bind(payment_id)
-    .bind(-amount_cents)
+    .bind(event_type)
+    .bind(balance_effect_cents)
     .bind(balance_before_cents)
     .bind(balance_after_cents)
     .bind(business_date)
