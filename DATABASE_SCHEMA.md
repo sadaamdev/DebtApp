@@ -137,7 +137,7 @@ One payment received from one customer. A payment may cover multiple debts throu
 | `customer_id` | TEXT | NOT NULL, FK `customers(id)` ON DELETE RESTRICT |
 | `payment_date` | TEXT | NOT NULL, canonical `YYYY-MM-DD` |
 | `amount_cents` | INTEGER | NOT NULL, `CHECK (amount_cents > 0)` |
-| `method` | TEXT | NOT NULL, `CHECK (method IN ('cash','bank_transfer','other'))` |
+| `method` | TEXT | NOT NULL, `CHECK (method IN ('cash','evc_plus','sahal','premier_wallet','bank_transfer','other'))`; `other` requires a reference (D7) |
 | `reference` | TEXT | NULL; required when `method = 'other'` (D7) |
 | `notes` | TEXT | NULL |
 | `receipt_number` | TEXT | NULL, UNIQUE |

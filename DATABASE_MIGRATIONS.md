@@ -52,6 +52,10 @@ The migration uses `STRICT` tables unless a documented exception is required. Da
 
 Adds `original_amount_correction` to `financial_adjustments.type`, allows signed non-zero correction amounts, and rebuilds the table while preserving existing rows, indexes, and immutability triggers. Correction rows are history only: `debts.original_amount_cents` stores the corrected value, so the balance invariant excludes correction rows. Covered by `src-tauri/tests/migrations.rs` with a v1 schema containing an existing adjustment row.
 
+### Migration 0003 (`0003_company_payment_methods.sql`)
+
+Expands `payments.method` to the company methods (`cash`, `evc_plus`, `sahal`, `premier_wallet`, `bank_transfer`, `other`) and rebuilds `payments` while preserving standalone payment rows, indexes, and triggers. SQLite cannot disable foreign keys inside the SQLx migration transaction, so the migration first drops the four triggers that reference `payments`, copies the rows, drops and renames the table, then recreates the five indexes and four triggers. No released database has payment allocations or reversals because Milestone 6 is the first payment-writing milestone; a hand-edited database with child rows aborts on the foreign-key check instead of losing history. Covered by `src-tauri/tests/migrations.rs` with a v1 schema containing a standalone imported payment.
+
 ## 5. Startup Sequence
 
 1. Open the SQLite pool with the configured pragmas (`WAL`, `foreign_keys = ON`, `busy_timeout`, `synchronous = FULL`).

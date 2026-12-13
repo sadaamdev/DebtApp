@@ -45,7 +45,7 @@ Source: `Debt.md` sections 3-6, 9, 15-16. These rules are enforced in Rust, not 
 5. Payments are allocated, never edited. Mistakes are corrected by reversing the whole payment and recording a new payment.
 6. A payment is reversed at most once, with a required reason; reversal restores balances and marks the receipt REVERSED.
 7. Submitting the same request ID twice must not create a second payment.
-8. Methods: Cash, Bank Transfer, Mobile Money, Card, Other. "Other" requires a reference.
+8. Methods: Cash, EVC Plus, Sahal, Premier Wallet, Bank Transfer, Other. "Other" requires a reference.
 9. A payment produces at most one receipt.
 10. Imported historical payments are marked and create no receipt numbers.
 

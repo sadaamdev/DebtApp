@@ -107,3 +107,151 @@ async fn migration_0002_upgrades_a_v1_adjustment_table_without_losing_rows() {
 
     pool.close().await;
 }
+
+#[tokio::test]
+async fn migration_0003_expands_payment_methods_and_restores_guards() {
+    let (_temp_dir, pool) = v1_pool().await;
+    let now = "2026-01-01T00:00:00Z";
+
+    sqlx::query(
+        "INSERT INTO customers (id, name, phone, phone_normalized, address, notes, status, archived_at, created_at, updated_at) \
+         VALUES ('cust-0003', 'Migration Customer', NULL, NULL, NULL, NULL, 'active', NULL, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("insert migration customer");
+
+    sqlx::query(
+        "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+         VALUES ('pay-old', 'req-old', 'cust-0003', '2026-01-01', 1234, 'cash', NULL, NULL, NULL, 'imported', 'valid', NULL, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("insert legacy payment");
+
+    sqlx::raw_sql("BEGIN IMMEDIATE;")
+        .execute(&pool)
+        .await
+        .expect("begin migration transaction");
+    sqlx::raw_sql(include_str!(
+        "../migrations/0003_company_payment_methods.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply migration 0003");
+    sqlx::raw_sql("COMMIT;")
+        .execute(&pool)
+        .await
+        .expect("commit migration transaction");
+
+    let preserved_amount: i64 =
+        sqlx::query_scalar("SELECT amount_cents FROM payments WHERE id = 'pay-old'")
+            .fetch_one(&pool)
+            .await
+            .expect("read preserved payment amount");
+    let preserved_method: String =
+        sqlx::query_scalar("SELECT method FROM payments WHERE id = 'pay-old'")
+            .fetch_one(&pool)
+            .await
+            .expect("read preserved payment method");
+    assert_eq!(preserved_amount, 1234);
+    assert_eq!(preserved_method, "cash");
+
+    for method in ["evc_plus", "sahal", "premier_wallet"] {
+        sqlx::query(
+            "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+             VALUES (?, ?, 'cust-0003', '2026-01-02', 100, ?, NULL, NULL, NULL, 'imported', 'valid', NULL, ?, ?)",
+        )
+        .bind(format!("pay-{method}"))
+        .bind(format!("req-{method}"))
+        .bind(method)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|error| panic!("insert {method} payment: {error}"));
+    }
+
+    let card = sqlx::query(
+        "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+         VALUES ('pay-card', 'req-card', 'cust-0003', '2026-01-02', 100, 'card', NULL, NULL, NULL, 'imported', 'valid', NULL, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&pool)
+    .await;
+    assert!(card.is_err(), "card must be rejected");
+
+    let other_without_reference = sqlx::query(
+        "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+         VALUES ('pay-other', 'req-other', 'cust-0003', '2026-01-02', 100, 'other', NULL, NULL, NULL, 'imported', 'valid', NULL, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&pool)
+    .await;
+    assert!(
+        other_without_reference.is_err(),
+        "other without reference must be rejected"
+    );
+
+    let new_without_receipt = sqlx::query(
+        "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+         VALUES ('pay-new', 'req-new', 'cust-0003', '2026-01-02', 100, 'cash', NULL, NULL, NULL, 'new', 'valid', NULL, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&pool)
+    .await;
+    assert!(
+        new_without_receipt.is_err(),
+        "new payment without receipt must be rejected"
+    );
+
+    let delete_payment = sqlx::query("DELETE FROM payments WHERE id = 'pay-old'")
+        .execute(&pool)
+        .await;
+    assert!(delete_payment.is_err(), "payments cannot be deleted");
+
+    let update_amount = sqlx::query("UPDATE payments SET amount_cents = 9999 WHERE id = 'pay-old'")
+        .execute(&pool)
+        .await;
+    assert!(
+        update_amount.is_err(),
+        "payment amounts cannot change after migration"
+    );
+
+    let delete_customer = sqlx::query("DELETE FROM customers WHERE id = 'cust-0003'")
+        .execute(&pool)
+        .await;
+    assert!(
+        delete_customer.is_err(),
+        "customers with payments cannot be deleted"
+    );
+
+    let index_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN \
+         ('idx_payments_customer', 'idx_payments_date', 'idx_payments_status', \
+          'idx_payments_receipt', 'idx_payments_request')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count recreated payment indexes");
+    assert_eq!(index_count, 5);
+
+    let trigger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN \
+         ('trg_payments_no_delete', 'trg_payments_guard_update', \
+          'trg_customers_no_delete_guard', 'trg_debts_cancel_guard')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count recreated payment triggers");
+    assert_eq!(trigger_count, 4);
+
+    pool.close().await;
+}
