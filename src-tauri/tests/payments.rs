@@ -4,7 +4,9 @@ use app_lib::services::auth::{self, SecurityState};
 use app_lib::services::contacts::ContactInput;
 use app_lib::services::crypto;
 use app_lib::services::customers;
+use app_lib::services::debts::{self, DebtInput};
 use app_lib::services::payments;
+use sqlx::Row;
 use tempfile::TempDir;
 
 const TEST_KEY: [u8; 32] = [11u8; 32];
@@ -55,6 +57,67 @@ fn date_after(days: i64) -> String {
     (today + chrono::Duration::days(days))
         .format("%Y-%m-%d")
         .to_string()
+}
+
+fn debt_input(customer_id: &str, original_amount_cents: i64, debt_date: &str) -> DebtInput {
+    DebtInput {
+        customer_id: customer_id.to_string(),
+        description: Some("Tuition".to_string()),
+        original_amount_cents,
+        debt_date: debt_date.to_string(),
+        due_date: None,
+        notes: None,
+        guarantor_ids: Vec::new(),
+    }
+}
+
+fn payment_input(
+    request_id: &str,
+    customer_id: &str,
+    payment_date: &str,
+    amount_cents: i64,
+    method: &str,
+    allocations: Vec<(&str, i64)>,
+) -> payments::PaymentInput {
+    payments::PaymentInput {
+        request_id: request_id.to_string(),
+        customer_id: customer_id.to_string(),
+        payment_date: payment_date.to_string(),
+        amount_cents,
+        method: method.to_string(),
+        reference: None,
+        notes: None,
+        allocations: allocations
+            .into_iter()
+            .map(|(debt_id, allocation_cents)| payments::PaymentAllocationInput {
+                debt_id: debt_id.to_string(),
+                amount_cents: allocation_cents,
+            })
+            .collect(),
+    }
+}
+
+async fn count(database: &Database, sql: &str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(database.pool())
+        .await
+        .expect("run count query")
+}
+
+async fn debt_balance(database: &Database, debt_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT current_balance_cents FROM debts WHERE id = ?")
+        .bind(debt_id)
+        .fetch_one(database.pool())
+        .await
+        .expect("read debt balance")
+}
+
+async fn debt_status(database: &Database, debt_id: &str) -> String {
+    sqlx::query_scalar("SELECT status FROM debts WHERE id = ?")
+        .bind(debt_id)
+        .fetch_one(database.pool())
+        .await
+        .expect("read debt status")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -529,4 +592,615 @@ async fn payment_list_filters_and_profile_include_allocations_and_reversal() {
 
     let missing = payments::get(&database, &state, "missing-payment").await;
     assert!(matches!(missing, Err(AppError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn test_01_partial_payment_reduces_balance_and_stays_active() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+
+    let input = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let profile = payments::record(&database, &state, input)
+        .await
+        .expect("record payment");
+
+    assert_eq!(debt_balance(&database, &debt.id).await, 30000);
+    assert_eq!(debt_status(&database, &debt.id).await, "active");
+
+    assert_eq!(profile.allocations.len(), 1);
+    assert_eq!(profile.allocations[0].previous_balance_cents, 50000);
+    assert_eq!(profile.allocations[0].new_balance_cents, 30000);
+
+    let expected_receipt = format!("RCPT-{}-000001", &today[..4]);
+    assert_eq!(
+        profile.payment.receipt_number.as_deref(),
+        Some(expected_receipt.as_str())
+    );
+
+    let event = sqlx::query(
+        "SELECT balance_effect_cents, business_date FROM financial_events WHERE event_type = 'payment_allocated'",
+    )
+    .fetch_one(database.pool())
+    .await
+    .expect("read payment event");
+    let effect: i64 = event.try_get("balance_effect_cents").expect("effect");
+    let event_date: String = event.try_get("business_date").expect("event date");
+    assert_eq!(effect, -20000);
+    assert_eq!(event_date, today);
+
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn test_02_second_payment_clears_debt_and_marks_paid() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+
+    let first = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    payments::record(&database, &state, first)
+        .await
+        .expect("record first payment");
+
+    let second = payment_input("req-2", &customer_id, &today, 30000, "cash", vec![(&debt.id, 30000)]);
+    let profile = payments::record(&database, &state, second)
+        .await
+        .expect("record second payment");
+
+    assert_eq!(debt_balance(&database, &debt.id).await, 0);
+    assert_eq!(debt_status(&database, &debt.id).await, "paid");
+
+    let expected_receipt = format!("RCPT-{}-000002", &today[..4]);
+    assert_eq!(
+        profile.payment.receipt_number.as_deref(),
+        Some(expected_receipt.as_str())
+    );
+    let allocation_total = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM payment_allocations WHERE debt_id = ?",
+    )
+    .bind(&debt.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("count debt allocations");
+    assert_eq!(allocation_total, 2);
+}
+
+#[tokio::test]
+async fn test_03_one_payment_splits_across_two_debts() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let older = debts::create(
+        &database,
+        &state,
+        debt_input(&customer_id, 50000, &date_after(-30)),
+    )
+    .await
+    .expect("create older debt");
+    let newer = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
+        .await
+        .expect("create newer debt");
+
+    let input = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        80000,
+        "cash",
+        vec![(&older.id, 50000), (&newer.id, 30000)],
+    );
+    let profile = payments::record(&database, &state, input)
+        .await
+        .expect("record payment");
+
+    assert_eq!(debt_balance(&database, &older.id).await, 0);
+    assert_eq!(debt_status(&database, &older.id).await, "paid");
+    assert_eq!(debt_balance(&database, &newer.id).await, 0);
+    assert_eq!(debt_status(&database, &newer.id).await, "paid");
+
+    let allocated: i64 = profile.allocations.iter().map(|a| a.amount_cents).sum();
+    assert_eq!(allocated, 80000);
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn test_04_allocation_above_debt_balance_is_rejected_without_writes() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let first = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create first debt");
+    let second = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create second debt");
+
+    let input = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        50001,
+        "cash",
+        vec![(&first.id, 50001)],
+    );
+    let result = payments::record(&database, &state, input).await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(debt_balance(&database, &first.id).await, 50000);
+    assert_eq!(debt_balance(&database, &second.id).await, 50000);
+}
+
+#[tokio::test]
+async fn test_05_payment_above_customer_total_is_rejected_without_writes() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let first = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
+        .await
+        .expect("create first debt");
+    let second = debts::create(&database, &state, debt_input(&customer_id, 20000, &today))
+        .await
+        .expect("create second debt");
+
+    let input = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        50001,
+        "cash",
+        vec![(&first.id, 30000), (&second.id, 20001)],
+    );
+    let result = payments::record(&database, &state, input).await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(debt_balance(&database, &first.id).await, 30000);
+    assert_eq!(debt_balance(&database, &second.id).await, 20000);
+}
+
+#[tokio::test]
+async fn test_12_future_or_pre_debt_payment_date_is_rejected() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+
+    let tomorrow = date_after(1);
+    let future = payment_input(
+        "req-future",
+        &customer_id,
+        &tomorrow,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
+    let result = payments::record(&database, &state, future).await;
+    assert!(matches!(result, Err(AppError::Validation(_))));
+
+    let before_debt = date_after(-1);
+    let pre_debt = payment_input(
+        "req-pre-debt",
+        &customer_id,
+        &before_debt,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
+    let result = payments::record(&database, &state, pre_debt).await;
+    assert!(matches!(result, Err(AppError::Validation(_))));
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn record_validates_methods_references_and_allocation_structure() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let other_customer_id = create_customer(&database, &state, "Other Customer").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+    let other_debt = debts::create(&database, &state, debt_input(&other_customer_id, 50000, &today))
+        .await
+        .expect("create other customer debt");
+    let cancelled_debt = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
+        .await
+        .expect("create cancellable debt");
+    debts::cancel(&database, &state, &cancelled_debt.id, "No longer needed")
+        .await
+        .expect("cancel debt");
+
+    let base = |request_id: &str| payment_input(request_id, &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+
+    let invalid_inputs: Vec<payments::PaymentInput> = vec![
+        payments::PaymentInput {
+            amount_cents: 0,
+            allocations: Vec::new(),
+            ..base("zero")
+        },
+        payments::PaymentInput {
+            amount_cents: -1,
+            allocations: Vec::new(),
+            ..base("negative")
+        },
+        payments::PaymentInput {
+            request_id: "   ".to_string(),
+            ..base("blank-request")
+        },
+        payments::PaymentInput {
+            payment_date: "2026-1-1".to_string(),
+            ..base("malformed-date")
+        },
+        payments::PaymentInput {
+            method: "card".to_string(),
+            ..base("card")
+        },
+        payments::PaymentInput {
+            method: "other".to_string(),
+            ..base("other-no-reference")
+        },
+        payments::PaymentInput {
+            allocations: Vec::new(),
+            ..base("empty-allocations")
+        },
+        payments::PaymentInput {
+            amount_cents: 20000,
+            allocations: vec![payments::PaymentAllocationInput {
+                debt_id: debt.id.clone(),
+                amount_cents: 0,
+            }],
+            ..base("zero-allocation")
+        },
+        payments::PaymentInput {
+            allocations: vec![
+                payments::PaymentAllocationInput {
+                    debt_id: debt.id.clone(),
+                    amount_cents: 10000,
+                },
+                payments::PaymentAllocationInput {
+                    debt_id: debt.id.clone(),
+                    amount_cents: 10000,
+                },
+            ],
+            ..base("duplicate-debt")
+        },
+        payments::PaymentInput {
+            allocations: vec![payments::PaymentAllocationInput {
+                debt_id: debt.id.clone(),
+                amount_cents: 30000,
+            }],
+            ..base("sum-mismatch")
+        },
+        payments::PaymentInput {
+            allocations: vec![payments::PaymentAllocationInput {
+                debt_id: "missing-debt".to_string(),
+                amount_cents: 20000,
+            }],
+            ..base("unknown-debt")
+        },
+        payments::PaymentInput {
+            amount_cents: 50000,
+            allocations: vec![payments::PaymentAllocationInput {
+                debt_id: other_debt.id.clone(),
+                amount_cents: 50000,
+            }],
+            ..base("wrong-customer")
+        },
+        payments::PaymentInput {
+            amount_cents: 1,
+            allocations: vec![payments::PaymentAllocationInput {
+                debt_id: cancelled_debt.id.clone(),
+                amount_cents: 1,
+            }],
+            ..base("cancelled-debt")
+        },
+        payments::PaymentInput {
+            notes: Some("x".repeat(2001)),
+            ..base("long-notes")
+        },
+    ];
+
+    for input in invalid_inputs {
+        let result = payments::record(&database, &state, input).await;
+        assert!(result.is_err(), "payment must be rejected");
+        assert_eq!(
+            count(&database, "SELECT COUNT(*) FROM payments").await,
+            0,
+            "no payment may be written"
+        );
+    }
+
+    let archived_customer_id = create_customer(&database, &state, "Archived Customer").await;
+    customers::archive(&database, &state, &archived_customer_id)
+        .await
+        .expect("archive customer");
+    let archived = payment_input(
+        "req-archived",
+        &archived_customer_id,
+        &today,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
+    let result = payments::record(&database, &state, archived).await;
+    assert!(matches!(result, Err(AppError::Conflict(_))));
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+}
+
+#[tokio::test]
+async fn receipt_numbers_are_yearly_and_roll_over() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+
+    let today = crypto::business_date();
+    let current_year: i32 = today[..4].parse().expect("parse current year");
+    let previous_year = current_year - 1;
+    let debt_date = format!("{previous_year}-01-15");
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 2000, &debt_date))
+        .await
+        .expect("create previous-year debt");
+
+    let december_payment_date = format!("{previous_year}-12-31");
+    let january_payment_date = format!("{current_year}-01-01");
+
+    let december = payment_input(
+        "req-december",
+        &customer_id,
+        &december_payment_date,
+        1000,
+        "cash",
+        vec![(&debt.id, 1000)],
+    );
+    let december_profile = payments::record(&database, &state, december)
+        .await
+        .expect("record december payment");
+    assert_eq!(
+        december_profile.payment.receipt_number.as_deref(),
+        Some(format!("RCPT-{previous_year}-000001").as_str())
+    );
+
+    let january = payment_input(
+        "req-january",
+        &customer_id,
+        &january_payment_date,
+        1000,
+        "cash",
+        vec![(&debt.id, 1000)],
+    );
+    let january_profile = payments::record(&database, &state, january)
+        .await
+        .expect("record january payment");
+    assert_eq!(
+        january_profile.payment.receipt_number.as_deref(),
+        Some(format!("RCPT-{current_year}-000001").as_str())
+    );
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 2);
+    let december_last: i64 = sqlx::query_scalar(
+        "SELECT last_value FROM receipt_sequences WHERE year = ?",
+    )
+    .bind(previous_year)
+    .fetch_one(database.pool())
+    .await
+    .expect("read previous-year sequence");
+    let january_last: i64 = sqlx::query_scalar(
+        "SELECT last_value FROM receipt_sequences WHERE year = ?",
+    )
+    .bind(current_year)
+    .fetch_one(database.pool())
+    .await
+    .expect("read current-year sequence");
+    assert_eq!(december_last, 1);
+    assert_eq!(january_last, 1);
+}
+
+#[tokio::test]
+async fn failed_audit_insert_rolls_back_payment_receipt_and_allocations() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+
+    sqlx::query(
+        "CREATE TRIGGER test_fail_audit_insert BEFORE INSERT ON activity_logs \
+         BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END;",
+    )
+    .execute(database.pool())
+    .await
+    .expect("create failing trigger");
+
+    let input = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let result = payments::record(&database, &state, input).await;
+    assert!(result.is_err(), "the forced audit failure must reject the payment");
+
+    sqlx::query("DROP TRIGGER test_fail_audit_insert")
+        .execute(database.pool())
+        .await
+        .expect("drop failing trigger");
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM financial_events WHERE event_type = 'payment_allocated'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(debt_balance(&database, &debt.id).await, 50000);
+    database.verify_invariant().await.expect("verify invariant");
+}
+
+#[tokio::test]
+async fn concurrent_payments_cannot_over_allocate_one_debt() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Acme Trading").await;
+    let today = crypto::business_date();
+    let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
+        .await
+        .expect("create debt");
+
+    let first = payment_input(
+        "req-first",
+        &customer_id,
+        &today,
+        30000,
+        "cash",
+        vec![(&debt.id, 30000)],
+    );
+    let second = payment_input(
+        "req-second",
+        &customer_id,
+        &today,
+        30000,
+        "cash",
+        vec![(&debt.id, 30000)],
+    );
+
+    let (first_result, second_result) =
+        tokio::join!(payments::record(&database, &state, first), payments::record(&database, &state, second));
+    let successes = [&first_result, &second_result]
+        .into_iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(successes, 1, "exactly one concurrent payment may succeed");
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 1);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        1
+    );
+    assert_eq!(debt_balance(&database, &debt.id).await, 20000);
+
+    let current_year: i32 = today[..4].parse().expect("parse current year");
+    let sequence: i64 = sqlx::query_scalar(
+        "SELECT last_value FROM receipt_sequences WHERE year = ?",
+    )
+    .bind(current_year)
+    .fetch_one(database.pool())
+    .await
+    .expect("read receipt sequence");
+    assert_eq!(sequence, 1);
+    database.verify_invariant().await.expect("verify invariant");
 }
