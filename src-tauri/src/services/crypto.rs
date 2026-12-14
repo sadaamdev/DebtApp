@@ -104,7 +104,7 @@ fn cipher(master_key: &[u8]) -> AppResult<Aes256Gcm> {
         .map_err(|_| AppError::Internal("Unable to initialize encryption.".to_string()))
 }
 
-fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     let mut output = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = u32::from(chunk[0]);
@@ -127,7 +127,7 @@ fn base64_encode(input: &[u8]) -> String {
     output
 }
 
-fn base64_decode(input: &str) -> AppResult<Vec<u8>> {
+pub(crate) fn base64_decode(input: &str) -> AppResult<Vec<u8>> {
     let bytes = input.as_bytes();
     if !bytes.len().is_multiple_of(4) {
         return Err(corrupted());

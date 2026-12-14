@@ -377,10 +377,7 @@ async fn migration_0004_backfills_receipt_snapshots() {
         snapshot.get::<Option<String>, _>("company_phone"),
         Some("555-0100".to_string())
     );
-    assert_eq!(
-        snapshot.get::<Option<String>, _>("company_logo_id"),
-        None
-    );
+    assert_eq!(snapshot.get::<Option<String>, _>("company_logo_id"), None);
     assert_eq!(
         snapshot.get::<String, _>("customer_name"),
         "Legacy Customer"
@@ -389,10 +386,7 @@ async fn migration_0004_backfills_receipt_snapshots() {
         snapshot.get::<Option<String>, _>("customer_phone"),
         Some("555-0199".to_string())
     );
-    assert_eq!(
-        snapshot.get::<String, _>("administrator"),
-        "Administrator"
-    );
+    assert_eq!(snapshot.get::<String, _>("administrator"), "Administrator");
     assert_eq!(
         snapshot.get::<Option<i64>, _>("total_balance_after_cents"),
         None
@@ -512,9 +506,10 @@ async fn migration_0004_enforces_snapshot_guards() {
     .await
     .expect("insert logo");
 
-    let update_logo = sqlx::query("UPDATE company_logos SET sha256 = 'changed' WHERE id = 'logo-1'")
-        .execute(&pool)
-        .await;
+    let update_logo =
+        sqlx::query("UPDATE company_logos SET sha256 = 'changed' WHERE id = 'logo-1'")
+            .execute(&pool)
+            .await;
     assert!(update_logo.is_err(), "logos are append-only");
 
     let delete_logo = sqlx::query("DELETE FROM company_logos WHERE id = 'logo-1'")

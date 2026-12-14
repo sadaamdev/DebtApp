@@ -217,7 +217,7 @@ git commit -m "feat: add receipt snapshot schema"
 - Settings keys: `company.name`, `company.address`, `company.phone`, `company.logo_id` (empty string means absent).
 - Audit actions: `settings_company_updated`, `settings_company_logo_updated`, `settings_company_logo_removed`, entity type `settings`, entity id `company`.
 
-- [ ] **Step 1: Write the failing company tests**
+- [x] **Step 1: Write the failing company tests**
 
 Create `src-tauri/tests/company.rs` with the usual `test_database()`, `security_state()`, and `setup_admin()` helpers. Add:
 
@@ -253,12 +253,12 @@ const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00]
 const JPEG_MAGIC: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00];
 ```
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test company`
 Expected: FAIL — `company` module does not exist.
 
-- [ ] **Step 3: Implement the company service and commands**
+- [x] **Step 3: Implement the company service and commands**
 
 Add `sha2 = "0.10"` to `Cargo.toml` and `crypto::{base64_encode, base64_decode}` as `pub(crate)`.
 
@@ -268,12 +268,12 @@ In `settings_store.rs`, add the connection-level get/set helpers with the same S
 
 Register the four commands in `lib.rs` and the modules in `services/mod.rs` / `commands/mod.rs`.
 
-- [ ] **Step 4: Run the company tests**
+- [x] **Step 4: Run the company tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test company`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/src/services/company.rs src-tauri/src/commands/company.rs src-tauri/src/services/settings_store.rs src-tauri/src/services/crypto.rs src-tauri/src/services/mod.rs src-tauri/src/commands/mod.rs src-tauri/src/lib.rs src-tauri/tests/company.rs
