@@ -6,7 +6,7 @@ const A4_MARGIN_MM = 15;
 const THERMAL_WIDTH_MM = 80;
 const THERMAL_MARGIN_MM = 4;
 const THERMAL_MIN_HEIGHT_MM = 120;
-const MM_PER_PT = 0.3528;
+const THERMAL_MEASUREMENT_HEIGHT_MM = 5000;
 
 export interface ReceiptPdfOutput {
   base64: string;
@@ -25,7 +25,7 @@ export function renderReceiptPdf(document: ReceiptDocument): ReceiptPdfOutput {
       ? new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" })
       : new jsPDF({
           unit: "mm",
-          format: [THERMAL_WIDTH_MM, estimateThermalHeight(document)],
+          format: [THERMAL_WIDTH_MM, thermalPageHeight(document)],
           orientation: "portrait",
         });
 
@@ -309,11 +309,14 @@ function renderThermal(doc: jsPDF, document: ReceiptDocument) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
   doc.setTextColor(20, 20, 20);
-  doc.text(document.header.companyName || "Company profile not captured", centerX, y, {
-    align: "center",
-    maxWidth: contentWidth,
-  });
-  y += 6;
+  const companyLines = doc.splitTextToSize(
+    document.header.companyName || "Company profile not captured",
+    contentWidth,
+  );
+  for (const line of companyLines) {
+    doc.text(line, centerX, y, { align: "center" });
+    y += 6;
+  }
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
@@ -416,12 +419,21 @@ function renderThermal(doc: jsPDF, document: ReceiptDocument) {
   doc.text("Administrator", THERMAL_MARGIN_MM, y);
   y += 3.6;
   doc.setTextColor(20, 20, 20);
-  doc.text(document.administrator, THERMAL_MARGIN_MM, y, { maxWidth: contentWidth });
-  y += 7;
+  const administratorLines = doc.splitTextToSize(document.administrator, contentWidth);
+  for (const line of administratorLines) {
+    doc.text(line, THERMAL_MARGIN_MM, y);
+    y += 3.8;
+  }
+  y += 3.2;
 
   if (document.reversal) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    const byline = `${document.reversal.date} - by ${document.reversal.administrator}`;
+    const bylineLines = doc.splitTextToSize(byline, contentWidth - 4);
     const reasonLines = doc.splitTextToSize(document.reversal.reason, contentWidth - 4);
-    const boxHeight = 15 + reasonLines.length * 4;
+    const extraBylineLines = Math.max(0, bylineLines.length - 1);
+    const boxHeight = 15 + extraBylineLines * 4 + reasonLines.length * 4;
     doc.setDrawColor(170, 30, 30);
     doc.setTextColor(170, 30, 30);
     doc.setLineWidth(0.3);
@@ -431,17 +443,20 @@ function renderThermal(doc: jsPDF, document: ReceiptDocument) {
     doc.text("REVERSED", THERMAL_MARGIN_MM + 2, y + 5);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
-    doc.text(
-      `${document.reversal.date} - by ${document.reversal.administrator}`,
-      THERMAL_MARGIN_MM + 2,
-      y + 9.5,
-    );
-    let reasonY = y + 14;
+    let bylineY = y + 9.5;
+    for (const line of bylineLines) {
+      doc.text(line, THERMAL_MARGIN_MM + 2, bylineY);
+      bylineY += 4;
+    }
+    let reasonY = y + 14 + extraBylineLines * 4;
     for (const line of reasonLines) {
       doc.text(line, THERMAL_MARGIN_MM + 2, reasonY);
       reasonY += 4;
     }
+    y += boxHeight;
   }
+
+  return y;
 }
 
 function thermalField(
@@ -492,62 +507,14 @@ function drawLogo(
   }
 }
 
-function estimateThermalHeight(document: ReceiptDocument): number {
-  const contentWidth = THERMAL_WIDTH_MM - THERMAL_MARGIN_MM * 2;
-  let height = THERMAL_MARGIN_MM;
-
-  if (document.header.logoDataUrl) {
-    height += 16;
-  }
-  height += 8;
-  if (document.reversed) {
-    height += 6;
-  }
-  height += 7;
-  height += 6;
-  height += estimateLines(document.header.address, contentWidth, 8) * 3.6;
-  height += estimateLines(document.header.phone, contentWidth, 8) * 3.6;
-  height += 2 + 6 + 7;
-
-  for (const entry of [...document.meta, ...document.customer]) {
-    height += 3.6 + estimateLines(entry.value, contentWidth, 8.5) * 3.8 + 1.4;
-  }
-
-  height += 1 + 5 + 5;
-  for (const entry of document.payment) {
-    height += 3.6 + estimateLines(entry.value, contentWidth, 8.5) * 3.8 + 1.4;
-  }
-
-  height += 1 + 5 + 5;
-  if (document.allocations.length === 0) {
-    height += 8;
-  }
-  for (const allocation of document.allocations) {
-    height += estimateLines(allocation.heading, contentWidth, 8.5) * 3.8 + 4 + 6;
-  }
-
-  height += 1 + 5 + 5;
-  for (const total of document.totals) {
-    height += estimateLines(total.label, contentWidth * 0.55, 8.5) * 3.8 + 6;
-  }
-
-  height += 2 + 3.6 + 7;
-  if (document.reversal) {
-    height += 15 + estimateLines(document.reversal.reason, contentWidth - 4, 7.5) * 4;
-  }
-
-  return Math.max(THERMAL_MIN_HEIGHT_MM, Math.ceil(height + THERMAL_MARGIN_MM));
-}
-
-function estimateLines(text: string | undefined, contentWidth: number, fontSize: number): number {
-  if (!text) {
-    return 0;
-  }
-  const averageCharacterWidth = fontSize * 0.55 * MM_PER_PT;
-  const charactersPerLine = Math.max(1, Math.floor(contentWidth / averageCharacterWidth));
-  return text
-    .split("\n")
-    .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / charactersPerLine)), 0);
+function thermalPageHeight(document: ReceiptDocument): number {
+  const measurement = new jsPDF({
+    unit: "mm",
+    format: [THERMAL_WIDTH_MM, THERMAL_MEASUREMENT_HEIGHT_MM],
+    orientation: "portrait",
+  });
+  const contentHeight = renderThermal(measurement, document);
+  return Math.max(THERMAL_MIN_HEIGHT_MM, Math.ceil(contentHeight + THERMAL_MARGIN_MM));
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

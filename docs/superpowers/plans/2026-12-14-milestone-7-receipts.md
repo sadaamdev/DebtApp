@@ -833,6 +833,7 @@ Completed 2026-12-14.
     receipts:              test result: ok. 12 passed; 0 failed
     main/doc-tests:        test result: ok. 0 passed; 0 failed
     ```
+- Final review (whole branch, fresh reviewer): verdict "With fixes" — two Important 80mm layout defects (maximum-length wide text clipped by the height estimator; wrapped company/administrator names on fixed single-line advances). Fixed in `fix: measure 80mm receipt layout from real text metrics`: the 80mm page height is now measured by rendering once and sizing the page to the measured content, company/administrator names advance per wrapped line, and two regression tests assert every text baseline stays inside the page (RED→GREEN; `npm test` now 11 files, 67 tests). Four Minor findings deferred to the ledger. Review Focus #1, #2, #4, #5 passed; #3 passes after the fix.
 - Real-printer sign-off: pending user verification for A4 and 80mm.
 
 > Real-printer sign-off for A4 and 80mm remains a manual user step; automated tests verify document content, page sizes, COPY/REVERSED state, and print tracking only.

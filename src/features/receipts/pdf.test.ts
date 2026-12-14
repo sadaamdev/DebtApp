@@ -59,6 +59,67 @@ function expectPdf(base64: string) {
   expect(String.fromCharCode(...bytes.slice(0, 5))).toBe("%PDF-");
 }
 
+interface PdfTextPosition {
+  xPt: number;
+  yPt: number;
+  text: string;
+}
+
+function textPositions(base64: string): PdfTextPosition[] {
+  const positions: PdfTextPosition[] = [];
+  let x = 0;
+  let y = 0;
+  let inText = false;
+
+  for (const line of atob(base64).split(/\r?\n/)) {
+    if (line === "BT") {
+      inText = true;
+      x = 0;
+      y = 0;
+      continue;
+    }
+    if (line === "ET") {
+      inText = false;
+      continue;
+    }
+    if (!inText) {
+      continue;
+    }
+
+    const matrix = line.match(/^([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+) Tm$/);
+    if (matrix) {
+      x = Number(matrix[5]);
+      y = Number(matrix[6]);
+      continue;
+    }
+
+    const move = line.match(/^([-\d.]+) ([-\d.]+) Td$/);
+    if (move) {
+      x += Number(move[1]);
+      y += Number(move[2]);
+      continue;
+    }
+
+    const shown = line.match(/^\((.*)\) Tj$/);
+    if (shown) {
+      positions.push({ xPt: x, yPt: y, text: shown[1] });
+    }
+  }
+
+  return positions;
+}
+
+function expectAllTextInsidePage(output: { base64: string; heightMm: number }) {
+  const positions = textPositions(output.base64);
+  const pageHeightPt = (output.heightMm / 25.4) * 72;
+
+  expect(positions.length).toBeGreaterThan(0);
+  for (const position of positions) {
+    expect(position.yPt).toBeGreaterThanOrEqual(0);
+    expect(position.yPt).toBeLessThanOrEqual(pageHeightPt);
+  }
+}
+
 describe("renderReceiptPdf", () => {
   it("renders an A4 PDF with the expected page size", () => {
     const output = renderReceiptPdf(buildReceiptDocument(receipt(), "a4"));
@@ -93,6 +154,91 @@ describe("renderReceiptPdf", () => {
     );
     expect(long.heightMm).toBeGreaterThan(output.heightMm);
     expectPdf(long.base64);
+  });
+
+  it("keeps maximum-length wide notes and reversal reasons inside the 80mm page", () => {
+    const output = renderReceiptPdf(
+      buildReceiptDocument(
+        receipt({
+          notes: "W".repeat(2000),
+          reversal: {
+            reversedOn: "2026-12-15",
+            reason: "W".repeat(500),
+            administrator: "Owner",
+            recordedAt: "2026-12-15T10:00:00Z",
+          },
+        }),
+        "thermal_80mm",
+      ),
+    );
+
+    expect(output.heightMm).toBeGreaterThanOrEqual(120);
+    expectAllTextInsidePage(output);
+  });
+
+  it("advances wrapped company and administrator names without overlap", () => {
+    const companyName = "Wide Test Trading Company ".repeat(4).trim();
+    const administrator = "W".repeat(120);
+    const output = renderReceiptPdf(
+      buildReceiptDocument(
+        receipt({
+          notes: null,
+          company: {
+            name: companyName,
+            address: "1 Test Road",
+            phone: "555-0100",
+            logoDataUrl: null,
+          },
+          administrator,
+          reversal: {
+            reversedOn: "2026-12-15",
+            reason: "Payment reversed.",
+            administrator,
+            recordedAt: "2026-12-15T10:00:00Z",
+          },
+        }),
+        "thermal_80mm",
+      ),
+    );
+
+    const positions = textPositions(output.base64);
+    const address = positions.find((position) => position.text === "1 Test Road");
+    const companyLines = positions
+      .filter(
+        (position) =>
+          /Wide|Trading|Company/.test(position.text) && !position.text.includes("Administrator"),
+      )
+      .sort((left, right) => right.yPt - left.yPt);
+
+    expect(address).toBeDefined();
+    expect(companyLines.length).toBeGreaterThan(1);
+    for (let index = 1; index < companyLines.length; index += 1) {
+      expect(companyLines[index - 1].yPt - companyLines[index].yPt).toBeGreaterThanOrEqual(8);
+    }
+    expect(companyLines[companyLines.length - 1].yPt - address!.yPt).toBeGreaterThanOrEqual(8);
+
+    const label = positions.find((position) => position.text === "Administrator");
+    const reversed = positions.find((position) => position.text === "REVERSED");
+
+    expect(label).toBeDefined();
+    expect(reversed).toBeDefined();
+
+    const administratorLines = positions
+      .filter(
+        (position) =>
+          /^W+$/.test(position.text) && position.yPt < label!.yPt && position.yPt > reversed!.yPt,
+      )
+      .sort((left, right) => right.yPt - left.yPt);
+
+    expect(administratorLines.length).toBeGreaterThan(1);
+    for (let index = 1; index < administratorLines.length; index += 1) {
+      expect(
+        administratorLines[index - 1].yPt - administratorLines[index].yPt,
+      ).toBeGreaterThanOrEqual(8);
+    }
+    expect(
+      administratorLines[administratorLines.length - 1].yPt - reversed!.yPt,
+    ).toBeGreaterThanOrEqual(8);
   });
 
   it("renders without a logo", () => {
