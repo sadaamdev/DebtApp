@@ -636,7 +636,7 @@ git commit -m "feat: build receipt documents and pdfs"
 - Print button labels: `Print A4`, `Print 80mm`.
 - Preview toggle labels: `A4 preview`, `80mm preview`.
 
-- [ ] **Step 1: Write the failing receipt page tests**
+- [x] **Step 1: Write the failing receipt page tests**
 
 Create `receipts.test.tsx` with `auth_status`/`auth_activity`, `receipt_get`, and `receipt_print` mocks. Add:
 
@@ -659,12 +659,12 @@ Assert:
 
 Also assert `PaymentsPage` exposes a `Receipt` link for a payment and `PaymentProfilePage` exposes a `View receipt` link.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `npm test -- receipts.test.tsx`
 Expected: FAIL — `ReceiptPage` and the route do not exist.
 
-- [ ] **Step 3: Implement the page and navigation**
+- [x] **Step 3: Implement the page and navigation**
 
 Build `ReceiptPage` with:
 
@@ -676,12 +676,12 @@ Build `ReceiptPage` with:
 
 Add the route, the payment-list `Receipt` action, and the profile `View receipt` button. Keep existing payment tests passing.
 
-- [ ] **Step 4: Run the receipt and payment UI tests**
+- [x] **Step 4: Run the receipt and payment UI tests**
 
 Run: `npm test -- receipts.test.tsx payments.test.tsx`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/receipts/ReceiptPage.tsx src/features/receipts/receipts.test.tsx src/app/router.tsx src/features/payments/PaymentProfilePage.tsx src/features/payments/PaymentsPage.tsx src/features/payments/payments.test.tsx

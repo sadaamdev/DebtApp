@@ -175,6 +175,10 @@ describe("payments", () => {
 
     expect(await screen.findByRole("heading", { name: "Payments" })).toBeInTheDocument();
     expect(await screen.findByText("RCPT-2026-000001")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Receipt" })).toHaveAttribute(
+      "href",
+      "#/payments/pay-1/receipt",
+    );
     expect(screen.getByText("EVC Plus")).toBeInTheDocument();
     expect(screen.getByText("$200.00")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(
@@ -355,6 +359,10 @@ describe("payments", () => {
     expect(screen.getByText("$300.00")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Tuition" })).toHaveAttribute("href", "#/debts/debt-1");
     expect(screen.getByRole("link", { name: "Books" })).toHaveAttribute("href", "#/debts/debt-2");
+    expect(screen.getByRole("link", { name: "View receipt" })).toHaveAttribute(
+      "href",
+      "#/payments/pay-1/receipt",
+    );
     expect(invokeMock).toHaveBeenCalledWith("payment_get", { paymentId: "pay-1" });
   });
 

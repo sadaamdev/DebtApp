@@ -162,12 +162,20 @@ function PaymentRow({ payment }: { payment: Payment }) {
         <StatusBadge status={payment.status} />
       </td>
       <td className="px-4 py-3 text-right">
-        <Link
-          to={`/payments/${payment.id}`}
-          className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-        >
-          View
-        </Link>
+        <div className="flex justify-end gap-3">
+          <Link
+            to={`/payments/${payment.id}/receipt`}
+            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Receipt
+          </Link>
+          <Link
+            to={`/payments/${payment.id}`}
+            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            View
+          </Link>
+        </div>
       </td>
     </tr>
   );

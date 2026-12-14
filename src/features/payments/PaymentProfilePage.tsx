@@ -86,6 +86,9 @@ export function PaymentProfilePage() {
             {payment.receiptNumber ?? "Payment"}
           </h1>
           <StatusBadge status={payment.status} />
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/payments/${payment.id}/receipt`}>View receipt</Link>
+          </Button>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
           <Link
