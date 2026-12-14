@@ -48,14 +48,14 @@ async fn schema_contains_all_tables_and_triggers() {
     .fetch_one(database.pool())
     .await
     .expect("count tables");
-    assert_eq!(table_count, 15);
+    assert_eq!(table_count, 19);
 
     let trigger_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")
             .fetch_one(database.pool())
             .await
             .expect("count triggers");
-    assert_eq!(trigger_count, 21);
+    assert_eq!(trigger_count, 30);
 }
 
 #[tokio::test]

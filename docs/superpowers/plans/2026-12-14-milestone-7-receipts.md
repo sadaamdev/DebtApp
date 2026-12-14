@@ -85,7 +85,7 @@
 - Guard trigger: `trg_receipt_snapshots_new_only`.
 - Indexes: `idx_receipt_prints_payment`, unique partial `idx_receipt_prints_original`.
 
-- [ ] **Step 1: Write the failing migration tests**
+- [x] **Step 1: Write the failing migration tests**
 
 Add to `src-tauri/tests/migrations.rs`:
 
@@ -119,12 +119,12 @@ Assert in the guard test, after applying 0004:
 
 Also update `schema_contains_all_tables_and_triggers` in `src-tauri/tests/database.rs`: the table count becomes 19 and the trigger count becomes 30.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test migrations migration_0004`
 Expected: FAIL — migration 0004 does not exist.
 
-- [ ] **Step 3: Create migration 0004**
+- [x] **Step 3: Create migration 0004**
 
 Create the four tables exactly as specified in design §6.1, including all `STRICT`, `CHECK`, `UNIQUE`, foreign-key, trigger, and index definitions. Then backfill:
 
@@ -173,17 +173,17 @@ JOIN debts d ON d.id = pa.debt_id
 JOIN receipt_snapshots rs ON rs.payment_id = pa.payment_id;
 ```
 
-- [ ] **Step 4: Run the migration tests**
+- [x] **Step 4: Run the migration tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test migrations migration_0004`
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test database schema_contains_all_tables_and_triggers`
 Expected: PASS.
 
-- [ ] **Step 5: Update the schema and migration docs**
+- [x] **Step 5: Update the schema and migration docs**
 
 Add the four tables, settings keys, backfill semantics, and append-only guarantees to `DATABASE_SCHEMA.md` and `DATABASE_MIGRATIONS.md`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src-tauri/migrations/0004_receipt_snapshots.sql src-tauri/tests/migrations.rs src-tauri/tests/database.rs DATABASE_SCHEMA.md DATABASE_MIGRATIONS.md

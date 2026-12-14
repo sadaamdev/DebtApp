@@ -31,6 +31,10 @@ erDiagram
   debts ||--o{ payment_allocations : receives
   payments ||--o{ payment_allocations : allocates
   payments ||--o| payment_reversals : reversed_by
+  payments ||--o| receipt_snapshots : freezes
+  receipt_snapshots ||--o{ receipt_snapshot_allocations : freezes
+  payments ||--o{ receipt_prints : printed_as
+  company_logos ||--o{ receipt_snapshots : brands
   debts ||--o{ financial_adjustments : adjusted_by
   debts ||--o{ financial_events : produces
   import_batches ||--o{ imported_rows : contains
@@ -356,9 +360,79 @@ Key-value settings, including company details, logo path, backup folder, and pre
 | `value` | TEXT | NOT NULL |
 | `updated_at` | TEXT | NOT NULL |
 
-Known keys (extended only by migration or documented code change): `company.name`, `company.address`, `company.phone`, `company.email`, `company.logo_path`, `backup.folder`, `backup.auto_enabled`, `backup.last_verified_at`, `session.inactivity_minutes`.
+Known keys (extended only by migration or documented code change): `company.name`, `company.address`, `company.phone`, `company.logo_id`, `backup.folder`, `backup.auto_enabled`, `backup.last_verified_at`, `session.inactivity_minutes`.
 
 No financial data is stored in `app_settings`.
+
+### 3.16 `company_logos`
+
+Append-only logo versions. A logo row is never updated or deleted, so receipts frozen against an older version remain renderable.
+
+| Column | Type | Constraints / Notes |
+| --- | --- | --- |
+| `id` | TEXT | PK, UUID |
+| `sha256` | TEXT | NOT NULL, UNIQUE; lowercase hex SHA-256 of `bytes` |
+| `mime_type` | TEXT | NOT NULL, `CHECK (mime_type IN ('image/png','image/jpeg'))` |
+| `bytes` | BLOB | NOT NULL, `CHECK (length(bytes) BETWEEN 1 AND 2097152)` |
+| `created_at` | TEXT | NOT NULL |
+
+Logo type is sniffed from magic bytes; the file extension is ignored. Identical bytes are stored once.
+
+### 3.17 `receipt_snapshots`
+
+Frozen receipt header values, one row per receipt-generating (`source_type = 'new'`) payment.
+
+| Column | Type | Constraints / Notes |
+| --- | --- | --- |
+| `payment_id` | TEXT | PK, FK `payments(id)` ON DELETE RESTRICT |
+| `company_name` | TEXT | NOT NULL; trimmed company name at payment time |
+| `company_address` | TEXT | NULL |
+| `company_phone` | TEXT | NULL |
+| `company_logo_id` | TEXT | NULL, FK `company_logos(id)` ON DELETE RESTRICT |
+| `customer_name` | TEXT | NOT NULL |
+| `customer_phone` | TEXT | NULL |
+| `administrator` | TEXT | NOT NULL; display name at payment time |
+| `total_balance_after_cents` | INTEGER | NULL, `CHECK (total_balance_after_cents IS NULL OR total_balance_after_cents >= 0)` |
+| `backfilled` | INTEGER | NOT NULL DEFAULT 0, `CHECK (backfilled IN (0,1))` |
+| `created_at` | TEXT | NOT NULL |
+
+Table check: `(backfilled = 1 OR (length(trim(company_name)) > 0 AND total_balance_after_cents IS NOT NULL))`. New snapshots always have a company name and total; pre-M7 backfills may not.
+
+Insert-only trigger `trg_receipt_snapshots_new_only` rejects rows unless the payment has `source_type = 'new'`. Editing company, customer, or administrator details never edits an existing snapshot.
+
+### 3.18 `receipt_snapshot_allocations`
+
+Frozen per-debt allocation detail copied from `payment_allocations` at payment time.
+
+| Column | Type | Constraints / Notes |
+| --- | --- | --- |
+| `id` | TEXT | PK; same id as the payment allocation |
+| `payment_id` | TEXT | NOT NULL, FK `receipt_snapshots(payment_id)` ON DELETE RESTRICT |
+| `debt_id` | TEXT | NOT NULL, FK `debts(id)` ON DELETE RESTRICT |
+| `description` | TEXT | NULL; frozen debt description |
+| `debt_date` | TEXT | NOT NULL, canonical `YYYY-MM-DD` |
+| `amount_cents` | INTEGER | NOT NULL, `CHECK (amount_cents > 0)` |
+| `previous_balance_cents` | INTEGER | NOT NULL, `CHECK (previous_balance_cents >= 0)` |
+| `new_balance_cents` | INTEGER | NOT NULL, `CHECK (new_balance_cents >= 0)` |
+| `sequence` | INTEGER | NOT NULL, `CHECK (sequence >= 0)`; 0-based display order |
+| `created_at` | TEXT | NOT NULL |
+| Unique | — | `(payment_id, debt_id)`, `(payment_id, sequence)` |
+| Check | — | `CHECK (new_balance_cents = previous_balance_cents - amount_cents)` |
+
+### 3.19 `receipt_prints`
+
+Append-only record of generated receipt PDFs. The first print is the original; every later print is a copy.
+
+| Column | Type | Constraints / Notes |
+| --- | --- | --- |
+| `id` | TEXT | PK, UUID |
+| `payment_id` | TEXT | NOT NULL, FK `payments(id)` ON DELETE RESTRICT |
+| `format` | TEXT | NOT NULL, `CHECK (format IN ('a4','thermal_80mm'))` |
+| `is_copy` | INTEGER | NOT NULL, `CHECK (is_copy IN (0,1))` |
+| `file_name` | TEXT | NOT NULL; file name under the receipts directory |
+| `printed_at` | TEXT | NOT NULL |
+
+Indexes: `idx_receipt_prints_payment (payment_id, printed_at)`, unique partial `idx_receipt_prints_original (payment_id) WHERE is_copy = 0`. The partial index guarantees at most one original per payment. A row is written only after the PDF file is on disk; failed writes are cleaned up and leave no row.
 
 ## 4. Triggers and Immutability
 
@@ -381,6 +455,11 @@ The initial migration creates the following triggers. All raise `ABORT` and ther
 | `trg_import_batches_no_delete` | `import_batches` | Reject delete |
 | `trg_imported_rows_no_update` / `_no_delete` | `imported_rows` | Reject any update or delete |
 | `trg_receipt_sequences_no_decrease` | `receipt_sequences` | Reject `last_value` decrease |
+| `trg_company_logos_no_update` / `_no_delete` | `company_logos` | Reject any update or delete |
+| `trg_receipt_snapshots_no_update` / `_no_delete` | `receipt_snapshots` | Reject any update or delete |
+| `trg_receipt_snapshot_allocations_no_update` / `_no_delete` | `receipt_snapshot_allocations` | Reject any update or delete |
+| `trg_receipt_prints_no_update` / `_no_delete` | `receipt_prints` | Reject any update or delete |
+| `trg_receipt_snapshots_new_only` | `receipt_snapshots` | Reject insert unless the payment has `source_type = 'new'` |
 
 The service layer enforces the remaining rules (for example, a decrease adjustment may not drop the balance below paid, and a customer with outstanding balance cannot be archived). Triggers are defense in depth.
 

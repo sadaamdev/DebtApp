@@ -56,6 +56,12 @@ Adds `original_amount_correction` to `financial_adjustments.type`, allows signed
 
 Expands `payments.method` to the company methods (`cash`, `evc_plus`, `sahal`, `premier_wallet`, `bank_transfer`, `other`) and rebuilds `payments` while preserving standalone payment rows, indexes, and triggers. SQLite cannot disable foreign keys inside the SQLx migration transaction, so the migration first drops the four triggers that reference `payments`, copies the rows, drops and renames the table, then recreates the five indexes and four triggers. No released database has payment allocations or reversals because Milestone 6 is the first payment-writing milestone; a hand-edited database with child rows aborts on the foreign-key check instead of losing history. Covered by `src-tauri/tests/migrations.rs` with a v1 schema containing a standalone imported payment.
 
+### Migration 0004 (`0004_receipt_snapshots.sql`)
+
+Adds `company_logos`, `receipt_snapshots`, `receipt_snapshot_allocations`, and `receipt_prints`, including their checks, foreign keys, indexes, append-only triggers, and the `trg_receipt_snapshots_new_only` guard.
+
+Best-effort backfill: one snapshot per existing `source_type = 'new'` payment using the current company settings, customer name/phone, and administrator display name. Backfilled snapshots have `total_balance_after_cents = NULL` and `backfilled = 1`; allocations copy each payment allocation with the current debt description/date and a 0-based sequence. Pre-M7 values were never frozen, so backfilled receipts show a legacy warning and refuse printing until the company name is set. No `company_logos` rows can exist before this migration, so `company_logo_id` is `NULL` for all backfilled rows. Covered by `src-tauri/tests/migrations.rs` with a v3 schema containing a new payment, its allocation, and company settings.
+
 ## 5. Startup Sequence
 
 1. Open the SQLite pool with the configured pragmas (`WAL`, `foreign_keys = ON`, `busy_timeout`, `synchronous = FULL`).
@@ -129,3 +135,6 @@ SQLx already wraps each migration in a transaction; the explicit `BEGIN`/`COMMIT
 | Version | File | Summary |
 | --- | --- | --- |
 | 1 | `0001_initial.sql` | Initial schema, constraints, indexes, triggers, invariant support |
+| 2 | `0002_original_amount_correction.sql` | Original-amount correction adjustments |
+| 3 | `0003_company_payment_methods.sql` | Company payment methods and conditional references |
+| 4 | `0004_receipt_snapshots.sql` | Receipt snapshots, company logo versions, print history, backfill |
