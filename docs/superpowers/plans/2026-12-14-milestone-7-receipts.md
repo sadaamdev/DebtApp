@@ -703,7 +703,7 @@ git commit -m "feat: add receipt screen and print actions"
 - `companyApi.get()`, `update(name, address, phone)`, `setLogo(dataBase64)`, `removeLogo()`.
 - Commands: `company_get`, `company_update`, `company_set_logo`, `company_remove_logo`.
 
-- [ ] **Step 1: Write the failing settings tests**
+- [x] **Step 1: Write the failing settings tests**
 
 Extend `settings.test.tsx` and update every existing mock to answer `company_get`. Add:
 
@@ -720,21 +720,21 @@ Assert:
 - Uploading a PNG `File` invokes `company_set_logo` with a non-empty `dataBase64`; a returned `logoDataUrl` renders an image with alt `Company logo`; `Remove logo` invokes `company_remove_logo`.
 - A `text/plain` file and a 2,097,153-byte PNG show validation errors and do not invoke `company_set_logo`.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `npm test -- settings.test.tsx`
 Expected: FAIL — the company card is missing.
 
-- [ ] **Step 3: Implement the company card**
+- [x] **Step 3: Implement the company card**
 
 Add a Company section above or below the administrator profile with name/address/phone fields, logo preview, `<input type="file" accept=".png,.jpg,.jpeg">`, remove button, and save button. Load via `useQuery(companyKeys.all, companyApi.get)`, seed fields with `useEffect`, save with a mutation, and invalidate `companyKeys.all` on success. Read files with `FileReader.readAsDataURL`, take the substring after the comma as `dataBase64`, and validate MIME/size before invoking. Use inline error/status paragraphs like the existing forms.
 
-- [ ] **Step 4: Run the settings tests**
+- [x] **Step 4: Run the settings tests**
 
 Run: `npm test -- settings.test.tsx`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/settings/api.ts src/features/settings/SettingsPage.tsx src/features/settings/settings.test.tsx
