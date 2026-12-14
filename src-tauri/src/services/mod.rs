@@ -8,4 +8,5 @@ pub mod debts;
 pub mod dpapi;
 pub mod guarantors;
 pub mod payments;
+pub mod receipts;
 pub mod settings_store;

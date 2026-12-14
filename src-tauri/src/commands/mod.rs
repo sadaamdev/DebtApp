@@ -5,3 +5,4 @@ pub mod customers;
 pub mod debts;
 pub mod guarantors;
 pub mod payments;
+pub mod receipts;

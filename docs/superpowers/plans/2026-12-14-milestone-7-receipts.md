@@ -376,7 +376,7 @@ git commit -m "feat: freeze receipt data during payment recording"
 - Command: `receipt_get(payment_id) -> Receipt`.
 - All structs serialize camelCase.
 
-- [ ] **Step 1: Write the failing receipt read tests**
+- [x] **Step 1: Write the failing receipt read tests**
 
 Create `src-tauri/tests/receipts.rs` with helpers copied from `tests/payments.rs` (including the company seed). Add:
 
@@ -408,21 +408,21 @@ Assert:
 - A payment without a snapshot (raw `source_type = 'new'` row) and an imported payment both return `NotFound("This payment has no receipt.")`.
 - A raw backfilled snapshot with `backfilled = 1`, blank company, and null total returns `legacy = true` and `total_balance_after_cents = None`.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test receipts`
 Expected: FAIL — `receipts` module does not exist.
 
-- [ ] **Step 3: Implement the receipt read model**
+- [x] **Step 3: Implement the receipt read model**
 
 Use one read transaction (`db.pool().begin()`) to load the payment joined to `receipt_snapshots`, the logo row by `company_logo_id`, allocations ordered by `sequence`, the reversal row, and prints ordered by `printed_at, id`. Build the logo data URL with `crypto::base64_encode`. A missing snapshot is `NotFound`. `next_print_is_copy` is `!prints.is_empty()`. Register `receipt_get`.
 
-- [ ] **Step 4: Run the receipt tests**
+- [x] **Step 4: Run the receipt tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test receipts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/receipts.rs src-tauri/src/commands/receipts.rs src-tauri/src/services/mod.rs src-tauri/src/commands/mod.rs src-tauri/src/lib.rs src-tauri/tests/receipts.rs
