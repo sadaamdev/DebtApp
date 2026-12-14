@@ -2,10 +2,10 @@ use app_lib::db::Database;
 use app_lib::error::AppError;
 use app_lib::services::auth::{self, SecurityState};
 use app_lib::services::contacts::ContactInput;
-use app_lib::services::crypto;
 use app_lib::services::customers;
 use app_lib::services::debts::{self, DebtInput};
 use app_lib::services::payments;
+use app_lib::services::{company, crypto};
 use sqlx::Row;
 use tempfile::TempDir;
 
@@ -33,6 +33,14 @@ async fn setup_admin(database: &Database, state: &SecurityState) {
     )
     .await
     .expect("set up administrator");
+    sqlx::query(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES ('company.name', 'Test Company', ?) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(crypto::now_iso())
+    .execute(database.pool())
+    .await
+    .expect("seed company name");
 }
 
 async fn create_customer(database: &Database, state: &SecurityState, name: &str) -> String {
@@ -1617,4 +1625,370 @@ async fn duplicate_request_id_with_different_payload_is_rejected() {
             .await
             .expect("read receipt sequence");
     assert_eq!(sequence, 1);
+}
+
+#[tokio::test]
+async fn payment_snapshot_captures_company_customer_administrator_and_allocations() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    company::update(
+        &database,
+        &state,
+        "Test Company".to_string(),
+        Some("1 Test Road".to_string()),
+        Some("555-0100".to_string()),
+    )
+    .await
+    .expect("set company details");
+
+    let customer_id = customers::create(
+        &database,
+        &state,
+        ContactInput {
+            name: "Snapshot Customer".to_string(),
+            phone: Some("555-0123".to_string()),
+            address: None,
+            notes: None,
+        },
+    )
+    .await
+    .expect("create customer")
+    .id;
+
+    let old_date = date_after(-30);
+    let new_date = date_after(-10);
+    insert_debt(
+        &database,
+        "debt-old",
+        &customer_id,
+        "Old Tuition",
+        5000,
+        5000,
+        &old_date,
+        "active",
+        &format!("{old_date}T00:00:00Z"),
+    )
+    .await;
+    insert_debt(
+        &database,
+        "debt-new",
+        &customer_id,
+        "Lab Fee",
+        3000,
+        3000,
+        &new_date,
+        "active",
+        &format!("{new_date}T00:00:00Z"),
+    )
+    .await;
+
+    let payment_date = crypto::business_date();
+    let profile = payments::record(
+        &database,
+        &state,
+        payment_input(
+            "req-snapshot",
+            &customer_id,
+            &payment_date,
+            4000,
+            "cash",
+            vec![("debt-new", 1000), ("debt-old", 3000)],
+        ),
+    )
+    .await
+    .expect("record payment");
+
+    let snapshot = sqlx::query(
+        "SELECT company_name, company_address, company_phone, company_logo_id, \
+         customer_name, customer_phone, administrator, total_balance_after_cents, \
+         backfilled FROM receipt_snapshots WHERE payment_id = ?",
+    )
+    .bind(&profile.payment.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("read receipt snapshot");
+
+    assert_eq!(snapshot.get::<String, _>("company_name"), "Test Company");
+    assert_eq!(
+        snapshot.get::<Option<String>, _>("company_address"),
+        Some("1 Test Road".to_string())
+    );
+    assert_eq!(
+        snapshot.get::<Option<String>, _>("company_phone"),
+        Some("555-0100".to_string())
+    );
+    assert_eq!(snapshot.get::<Option<String>, _>("company_logo_id"), None);
+    assert_eq!(
+        snapshot.get::<String, _>("customer_name"),
+        "Snapshot Customer"
+    );
+    assert_eq!(
+        snapshot.get::<Option<String>, _>("customer_phone"),
+        Some("555-0123".to_string())
+    );
+    assert_eq!(snapshot.get::<String, _>("administrator"), "Owner");
+    assert_eq!(snapshot.get::<i64, _>("total_balance_after_cents"), 4000);
+    assert_eq!(snapshot.get::<i64, _>("backfilled"), 0);
+
+    let rows = sqlx::query(
+        "SELECT id, debt_id, description, debt_date, amount_cents, \
+         previous_balance_cents, new_balance_cents, sequence \
+         FROM receipt_snapshot_allocations WHERE payment_id = ? ORDER BY sequence",
+    )
+    .bind(&profile.payment.id)
+    .fetch_all(database.pool())
+    .await
+    .expect("read snapshot allocations");
+    assert_eq!(rows.len(), 2);
+
+    let mut snapshot_allocation_ids: Vec<String> = rows.iter().map(|row| row.get("id")).collect();
+    let mut payment_allocation_ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM payment_allocations WHERE payment_id = ?")
+            .bind(&profile.payment.id)
+            .fetch_all(database.pool())
+            .await
+            .expect("read payment allocation ids");
+    snapshot_allocation_ids.sort();
+    payment_allocation_ids.sort();
+    assert_eq!(snapshot_allocation_ids, payment_allocation_ids);
+
+    assert_eq!(rows[0].get::<String, _>("debt_id"), "debt-old");
+    assert_eq!(
+        rows[0].get::<Option<String>, _>("description"),
+        Some("Old Tuition".to_string())
+    );
+    assert_eq!(rows[0].get::<String, _>("debt_date"), old_date);
+    assert_eq!(rows[0].get::<i64, _>("amount_cents"), 3000);
+    assert_eq!(rows[0].get::<i64, _>("previous_balance_cents"), 5000);
+    assert_eq!(rows[0].get::<i64, _>("new_balance_cents"), 2000);
+    assert_eq!(rows[0].get::<i64, _>("sequence"), 0);
+
+    assert_eq!(rows[1].get::<String, _>("debt_id"), "debt-new");
+    assert_eq!(
+        rows[1].get::<Option<String>, _>("description"),
+        Some("Lab Fee".to_string())
+    );
+    assert_eq!(rows[1].get::<String, _>("debt_date"), new_date);
+    assert_eq!(rows[1].get::<i64, _>("amount_cents"), 1000);
+    assert_eq!(rows[1].get::<i64, _>("previous_balance_cents"), 3000);
+    assert_eq!(rows[1].get::<i64, _>("new_balance_cents"), 2000);
+    assert_eq!(rows[1].get::<i64, _>("sequence"), 1);
+}
+
+#[tokio::test]
+async fn payment_snapshot_total_balance_is_after_payment() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let customer_id = create_customer(&database, &state, "Total Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-paid",
+        &customer_id,
+        "Tuition",
+        7000,
+        7000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    insert_debt(
+        &database,
+        "debt-other",
+        &customer_id,
+        "Books",
+        2500,
+        2500,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T01:00:00Z"),
+    )
+    .await;
+
+    let payment_date = crypto::business_date();
+    let profile = payments::record(
+        &database,
+        &state,
+        payment_input(
+            "req-total",
+            &customer_id,
+            &payment_date,
+            2000,
+            "cash",
+            vec![("debt-paid", 2000)],
+        ),
+    )
+    .await
+    .expect("record payment");
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT total_balance_after_cents FROM receipt_snapshots WHERE payment_id = ?",
+    )
+    .bind(&profile.payment.id)
+    .fetch_one(database.pool())
+    .await
+    .expect("read snapshot total");
+    assert_eq!(total, 7500);
+    assert_eq!(debt_balance(&database, "debt-paid").await, 5000);
+    assert_eq!(debt_balance(&database, "debt-other").await, 2500);
+}
+
+#[tokio::test]
+async fn payment_record_requires_company_name_without_writing_anything() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let customer_id = create_customer(&database, &state, "No Company Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-a",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    sqlx::query("DELETE FROM app_settings WHERE key = 'company.name'")
+        .execute(database.pool())
+        .await
+        .expect("remove company name");
+
+    let payment_date = crypto::business_date();
+    let error = payments::record(
+        &database,
+        &state,
+        payment_input(
+            "req-no-company",
+            &customer_id,
+            &payment_date,
+            1000,
+            "cash",
+            vec![("debt-a", 1000)],
+        ),
+    )
+    .await
+    .expect_err("payment without a company name must fail");
+    assert!(matches!(
+        error,
+        AppError::Validation(message) if message.contains("company name")
+    ));
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_snapshots").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM receipt_snapshot_allocations"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'",
+        )
+        .await,
+        0
+    );
+    assert_eq!(debt_balance(&database, "debt-a").await, 5000);
+    assert_eq!(debt_status(&database, "debt-a").await, "active");
+}
+
+#[tokio::test]
+async fn snapshot_failure_rolls_back_the_whole_payment() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let customer_id = create_customer(&database, &state, "Rollback Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-rollback",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    sqlx::query(
+        "CREATE TRIGGER test_fail_receipt_snapshot \
+         BEFORE INSERT ON receipt_snapshots \
+         BEGIN SELECT RAISE(ABORT, 'forced snapshot failure'); END",
+    )
+    .execute(database.pool())
+    .await
+    .expect("create failing snapshot trigger");
+
+    let payment_date = crypto::business_date();
+    let result = payments::record(
+        &database,
+        &state,
+        payment_input(
+            "req-rollback",
+            &customer_id,
+            &payment_date,
+            1000,
+            "cash",
+            vec![("debt-rollback", 1000)],
+        ),
+    )
+    .await;
+    assert!(result.is_err(), "snapshot failure must fail the payment");
+
+    assert_eq!(count(&database, "SELECT COUNT(*) FROM payments").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
+        0
+    );
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_snapshots").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM receipt_snapshot_allocations"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &database,
+            "SELECT COUNT(*) FROM activity_logs WHERE action = 'payment.recorded'",
+        )
+        .await,
+        0
+    );
+    assert_eq!(debt_balance(&database, "debt-rollback").await, 5000);
+    assert_eq!(debt_status(&database, "debt-rollback").await, "active");
 }

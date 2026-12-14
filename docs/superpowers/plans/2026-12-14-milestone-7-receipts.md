@@ -293,7 +293,7 @@ git commit -m "feat: add company profile and logo storage"
 - `payments::record` now rejects with `Validation("Set the company name in Settings before recording payments.")` when the company name is empty, before any write.
 - Snapshot allocation id equals the payment allocation id; `sequence` is 0-based allocation order.
 
-- [ ] **Step 1: Write the failing snapshot tests**
+- [x] **Step 1: Write the failing snapshot tests**
 
 In `src-tauri/tests/payments.rs`, change `setup_admin` to also seed:
 
@@ -325,12 +325,12 @@ Assert:
 - Removing `company.name` before recording makes `record` return `Validation`, with zero payments, allocations, receipt snapshots, audit rows, and sequence rows.
 - A test-only `BEFORE INSERT ON receipt_snapshots` trigger that raises `ABORT` makes `record` fail and leaves zero payments, allocations, receipt sequence rows, audit rows, snapshot rows, and debt balance changes.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments payment_snapshot payment_record_requires_company snapshot_failure`
 Expected: FAIL — snapshots are not written, and payments still succeed without a company name.
 
-- [ ] **Step 3: Implement snapshot creation**
+- [x] **Step 3: Implement snapshot creation**
 
 In `payments::record`, after the idempotency check and before any writes:
 
@@ -343,12 +343,12 @@ In `payments::record`, after the idempotency check and before any writes:
 
 Do not move idempotency: a duplicate request still returns the existing payment without reading company settings or writing a snapshot.
 
-- [ ] **Step 4: Run the payment tests**
+- [x] **Step 4: Run the payment tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: PASS — all existing payment tests plus the four new snapshot tests.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/payments.rs src-tauri/tests/payments.rs

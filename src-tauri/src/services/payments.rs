@@ -10,7 +10,7 @@ use sqlx::sqlite::SqliteRow;
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::services::auth::{self, SecurityState};
-use crate::services::{audit, crypto};
+use crate::services::{audit, company, crypto};
 
 const PAYMENT_SELECT: &str = "SELECT p.id, p.customer_id, c.name AS customer_name, c.phone AS customer_phone, \
     p.payment_date, p.amount_cents, p.method, p.reference, p.notes, p.receipt_number, \
@@ -283,7 +283,7 @@ pub async fn record(
                 ));
             }
 
-            let customer = sqlx::query("SELECT status FROM customers WHERE id = ?")
+            let customer = sqlx::query("SELECT status, name, phone FROM customers WHERE id = ?")
                 .bind(&customer_id)
                 .fetch_optional(&mut *connection)
                 .await?
@@ -294,6 +294,9 @@ pub async fn record(
                     "An archived customer cannot receive a payment.".to_string(),
                 ));
             }
+            let customer_name: String = customer.try_get("name")?;
+            let customer_phone: Option<String> = customer.try_get("phone")?;
+            let company_snapshot = company::load_snapshot(&mut *connection).await?;
 
             let total_outstanding: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(current_balance_cents), 0) FROM debts \
@@ -309,7 +312,9 @@ pub async fn record(
             }
 
             struct TargetAllocation {
+                allocation_id: String,
                 debt_id: String,
+                description: Option<String>,
                 amount_cents: i64,
                 balance_cents: i64,
                 debt_date: String,
@@ -319,7 +324,7 @@ pub async fn record(
             let mut targets = Vec::with_capacity(allocations.len());
             for allocation in &allocations {
                 let row = sqlx::query(
-                    "SELECT id, customer_id, current_balance_cents, debt_date, created_at, status \
+                    "SELECT id, customer_id, description, current_balance_cents, debt_date, created_at, status \
                      FROM debts WHERE id = ?",
                 )
                 .bind(&allocation.debt_id)
@@ -356,7 +361,9 @@ pub async fn record(
                     ));
                 }
                 targets.push(TargetAllocation {
+                    allocation_id: crypto::new_uuid()?,
                     debt_id: allocation.debt_id.clone(),
+                    description: row.try_get("description")?,
                     amount_cents: allocation.amount_cents,
                     balance_cents,
                     debt_date,
@@ -414,7 +421,7 @@ pub async fn record(
                     "INSERT INTO payment_allocations (id, payment_id, debt_id, amount_cents, previous_balance_cents, new_balance_cents, created_at) \
                      VALUES (?, ?, ?, ?, ?, ?, ?)",
                 )
-                .bind(crypto::new_uuid()?)
+                .bind(&target.allocation_id)
                 .bind(&payment_id)
                 .bind(&target.debt_id)
                 .bind(target.amount_cents)
@@ -432,6 +439,59 @@ pub async fn record(
                 .bind(debt_status)
                 .bind(&now)
                 .bind(&target.debt_id)
+                .execute(&mut *connection)
+                .await?;
+            }
+
+            let total_balance_after_cents: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(current_balance_cents), 0) FROM debts \
+                 WHERE customer_id = ? AND status <> 'cancelled'",
+            )
+            .bind(&customer_id)
+            .fetch_one(&mut *connection)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO receipt_snapshots (payment_id, company_name, company_address, company_phone, company_logo_id, customer_name, customer_phone, administrator, total_balance_after_cents, backfilled, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            )
+            .bind(&payment_id)
+            .bind(&company_snapshot.name)
+            .bind(&company_snapshot.address)
+            .bind(&company_snapshot.phone)
+            .bind(&company_snapshot.logo_id)
+            .bind(&customer_name)
+            .bind(&customer_phone)
+            .bind(&actor)
+            .bind(total_balance_after_cents)
+            .bind(&now)
+            .execute(&mut *connection)
+            .await?;
+
+            for (sequence, target) in targets.iter().enumerate() {
+                let new_balance =
+                    target
+                        .balance_cents
+                        .checked_sub(target.amount_cents)
+                        .ok_or_else(|| {
+                            AppError::Internal(
+                                "The allocation balance arithmetic overflowed.".to_string(),
+                            )
+                        })?;
+                sqlx::query(
+                    "INSERT INTO receipt_snapshot_allocations (id, payment_id, debt_id, description, debt_date, amount_cents, previous_balance_cents, new_balance_cents, sequence, created_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&target.allocation_id)
+                .bind(&payment_id)
+                .bind(&target.debt_id)
+                .bind(&target.description)
+                .bind(&target.debt_date)
+                .bind(target.amount_cents)
+                .bind(target.balance_cents)
+                .bind(new_balance)
+                .bind(sequence as i64)
+                .bind(&now)
                 .execute(&mut *connection)
                 .await?;
             }
