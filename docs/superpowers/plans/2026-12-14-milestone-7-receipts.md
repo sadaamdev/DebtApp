@@ -564,7 +564,7 @@ export interface ReceiptPrintResult {
 - `buildReceiptDocument(receipt: Receipt, format: ReceiptFormat): ReceiptDocument`.
 - `renderReceiptPdf(document: ReceiptDocument): { base64: string; widthMm: number; heightMm: number }`.
 
-- [ ] **Step 1: Write the failing document tests**
+- [x] **Step 1: Write the failing document tests**
 
 Create fixtures in `document.test.ts` for a valid multi-allocation receipt, a null-optional receipt, a COPY/reversed receipt, and a legacy receipt. Add:
 
@@ -579,7 +579,7 @@ it("reports an unknown total for a legacy receipt")
 
 Assert every required label/value from design §6.4/§6.6, `statusLabel = "COPY"` when `nextPrintIsCopy`, allocation order preserved, `$0.01` formatting, and no block whose value is `"null"`.
 
-- [ ] **Step 2: Write the failing PDF tests**
+- [x] **Step 2: Write the failing PDF tests**
 
 Create `pdf.test.ts`:
 
@@ -593,12 +593,12 @@ it("returns base64 that decodes to a PDF")
 
 Decode with `Uint8Array.from(atob(base64), c => c.charCodeAt(0))`, assert the `%PDF-` prefix, A4 width 210/height 297 (±0.5), thermal width 80, and thermal height ≥ 120. The long-note document and the unreadable-logo document must not throw.
 
-- [ ] **Step 3: Run the tests to confirm failure**
+- [x] **Step 3: Run the tests to confirm failure**
 
 Run: `npm test -- document.test.ts pdf.test.ts`
 Expected: FAIL — modules do not exist.
 
-- [ ] **Step 4: Implement the model and renderer**
+- [x] **Step 4: Implement the model and renderer**
 
 Run: `npm install jspdf`.
 
@@ -606,12 +606,12 @@ Run: `npm install jspdf`.
 
 `renderReceiptPdf` creates `new jsPDF({ unit: "mm", format: "a4" })` or `format: [80, height]` with a content-based height (`Math.max(120, ...)`), draws the company header/logo, status label, meta, customer, payment, allocation table or stack, totals, administrator, and reversal block. Wrap the logo `addImage` in try/catch so a missing/invalid image falls back to text. Return base64 from `doc.output("arraybuffer")`.
 
-- [ ] **Step 5: Run the frontend receipt unit tests**
+- [x] **Step 5: Run the frontend receipt unit tests**
 
 Run: `npm test -- document.test.ts pdf.test.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add package.json package-lock.json src/features/receipts/api.ts src/features/receipts/document.ts src/features/receipts/pdf.ts src/features/receipts/document.test.ts src/features/receipts/pdf.test.ts
