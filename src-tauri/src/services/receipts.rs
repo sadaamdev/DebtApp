@@ -214,6 +214,7 @@ pub struct PrintOutcome {
     pub file_path: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn record_print(
     db: &Database,
     state: &SecurityState,
