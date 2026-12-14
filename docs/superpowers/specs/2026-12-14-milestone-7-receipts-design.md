@@ -138,7 +138,7 @@ Trigger `trg_receipt_snapshots_new_only` rejects inserts unless the referenced p
 
 **Backfill (same migration):**
 
-- Insert one snapshot per existing `source_type = 'new'` payment. Company fields come from current `app_settings` values (or empty strings), logo id from `company.logo_id`, customer name/phone from `customers`, administrator from `admin_credentials.display_name` (fallback `Administrator`), `total_balance_after_cents = NULL`, `backfilled = 1`, `created_at = payments.created_at`.
+- Insert one snapshot per existing `source_type = 'new'` payment. Company name/address/phone come from current `app_settings` values (or empty strings), `company_logo_id = NULL` (no logo versions can exist before M7), customer name/phone from `customers`, administrator from `admin_credentials.display_name` (fallback `Administrator`), `total_balance_after_cents = NULL`, `backfilled = 1`, `created_at = payments.created_at`.
 - Insert snapshot allocations from `payment_allocations` joined to `debts`, using the debt description and date current at migration time.
 - Backfill is best effort because pre-M7 values were never frozen. No real company data exists before M11, so this only affects development databases.
 
