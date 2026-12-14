@@ -1,6 +1,6 @@
 # Milestone 6 — Payments Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver authoritative payment recording and whole-payment reversal: oldest-first allocation with editable targets, exact-cent accounting, unique receipt numbers, `request_id` idempotency, and atomic audit/event history.
 
@@ -76,7 +76,7 @@
 - Recreated triggers: `trg_payments_no_delete`, `trg_payments_guard_update`, `trg_customers_no_delete_guard`, `trg_debts_cancel_guard`.
 - Recreated indexes: `idx_payments_customer`, `idx_payments_date`, `idx_payments_status`, `idx_payments_receipt`, `idx_payments_request`.
 
-- [ ] **Step 1: Write the failing migration test**
+- [x] **Step 1: Write the failing migration test**
 
 Add to `src-tauri/tests/migrations.rs`:
 
@@ -97,12 +97,12 @@ Assert:
 - `DELETE FROM customers` is blocked while the customer has a payment.
 - The five payment indexes and all four triggers exist in `sqlite_master`.
 
-- [ ] **Step 2: Run the test to confirm failure**
+- [x] **Step 2: Run the test to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test migrations migration_0003`
 Expected: compile failure because migration 0003 does not exist.
 
-- [ ] **Step 3: Create migration 0003**
+- [x] **Step 3: Create migration 0003**
 
 The migration runs inside SQLx's transaction with foreign keys ON. Drop the dependent triggers first; SQLite cannot reparse a trigger that references a temporarily missing table.
 
@@ -198,18 +198,18 @@ END;
 
 Add a comment above the copy: the table is empty in every released database because M6 is the first payment-writing milestone; a hand-edited database with allocations or reversals aborts here instead of losing history.
 
-- [ ] **Step 4: Reconcile the authoritative docs**
+- [x] **Step 4: Reconcile the authoritative docs**
 
 - `DATABASE_SCHEMA.md` §3.5: method check uses the six company slugs and states that `other` requires a reference.
 - `BUSINESS_RULES.md` §Payments rule 8: "Methods: Cash, EVC Plus, Sahal, Premier Wallet, Bank Transfer, Other. 'Other' requires a reference."
 - `DATABASE_MIGRATIONS.md` §4: add migration 0003, its purpose, the dependent-trigger rebuild, and the empty-payments precondition.
 
-- [ ] **Step 5: Run migration and database tests**
+- [x] **Step 5: Run migration and database tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test migrations --test database`
 Expected: all pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src-tauri/migrations/0003_company_payment_methods.sql src-tauri/tests/migrations.rs DATABASE_SCHEMA.md BUSINESS_RULES.md DATABASE_MIGRATIONS.md
@@ -240,7 +240,7 @@ git commit -m "feat: add company payment methods migration"
 - `suggest_allocations` requires an unlocked session, rejects archived/unknown customers, rejects amount `<= 0`, validates the payment date as canonical and not future, and returns debts with `status = 'active'`, `current_balance_cents > 0`, and `debt_date <= payment_date` ordered by `debt_date, created_at, id`. Greedy suggestion: `min(remaining, current_balance_cents)`, then continue; rows after the amount is exhausted suggest `0`.
 - No writes occur in this task.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `src-tauri/tests/payments.rs`:
 
@@ -285,21 +285,21 @@ Insert both directly with their final status; do not exercise the reversal servi
 - `get` returns allocations in debt-date order with previous/new balances and `reversal == Some(...)`.
 - Unknown payment id returns `NotFound`.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: compile failure because `services::payments` does not exist.
 
-- [ ] **Step 3: Implement the read models and suggestions**
+- [x] **Step 3: Implement the read models and suggestions**
 
 Add `pub mod payments;` to `services/mod.rs`. Implement the response structs, mappers, `PAYMENT_SELECT`, `load_payment`, `load_allocations`, `load_reversal`, `list`, `get`, and `suggest_allocations`. Use `auth::require_session`, `crypto::business_date`, and `chrono::NaiveDate` canonical/date checks mirroring `services/debts.rs`. Reuse one profile loader for `get` and later record/reverse paths.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: both tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/payments.rs src-tauri/src/services/mod.rs src-tauri/tests/payments.rs
@@ -343,7 +343,7 @@ Format `RCPT-{year}-{value:06}`. If the value would exceed `999999`, return `Con
 - Insert one `payment_allocated` financial event per allocation: effect `-amount_cents`, payment date as `business_date`, payment id, `reference_type = 'payment'`, `reference_id = payment_id`, and the audit id.
 - Reload and return the `PaymentProfile`. Any failure rolls back the receipt sequence, payment, allocations, balance changes, audit, and events together.
 
-- [ ] **Step 1: Write the failing record tests**
+- [x] **Step 1: Write the failing record tests**
 
 Add tests with these names and assertions:
 
@@ -417,21 +417,21 @@ async fn concurrent_payments_cannot_over_allocate_one_debt()
 
 Debt 50000. Run two `payments::record` calls with distinct request ids, each allocating 30000 to the same debt, via `tokio::join!`. Assert exactly one succeeds, one payment/allocation exists, the balance is 20000, the receipt sequence is 1, and the invariant passes.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: compile failure for missing `record` and input types.
 
-- [ ] **Step 3: Implement recording**
+- [x] **Step 3: Implement recording**
 
 Implement the validation order, receipt helper, payment/allocation insert, debt updates, audit, and events exactly as specified above. Use `crypto::new_uuid`, `crypto::now_iso`, `crypto::business_date`, `audit::insert_for_entity_returning_id`, and `db.write_session`. Use `checked_add` for allocation sums and new balances.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: all record tests pass, including tests 1–5, 12, rollback, and concurrency.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/payments.rs src-tauri/tests/payments.rs
@@ -456,7 +456,7 @@ git commit -m "feat: record payments with oldest-first allocations"
 - Unknown request id: continue with normal recording.
 - Update `FINANCIAL_LOGIC.md` §Idempotency: same canonical payload returns the existing result; reusing the id with different details is rejected.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[tokio::test]
@@ -472,21 +472,21 @@ async fn duplicate_request_id_with_different_payload_is_rejected()
 
 Reuse the request id with a different amount/allocation. Assert `Conflict`, payment count 1, receipt sequence still 1, and no second allocation/audit/event.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments duplicate_request`
 Expected: the second call creates a second payment or hits the unique constraint instead of returning the recorded result.
 
-- [ ] **Step 3: Implement the pre-check and comparison**
+- [x] **Step 3: Implement the pre-check and comparison**
 
 Add a `find_by_request_id` helper and a payload comparison over the loaded profile. Keep the check inside `write_session` so the application write gate serializes concurrent duplicates.
 
-- [ ] **Step 4: Run the payment tests**
+- [x] **Step 4: Run the payment tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: all pass, including test 9.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/payments.rs src-tauri/tests/payments.rs FINANCIAL_LOGIC.md
@@ -514,7 +514,7 @@ git commit -m "feat: make payment recording idempotent"
   7. Reload and return the profile. Any failure rolls back everything.
 - Allocations, the payment row, and the receipt number are never edited or deleted. The receipt's REVERSED presentation belongs to M7; `status` and `reversed_at` are the source of truth.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[tokio::test]
@@ -537,21 +537,21 @@ async fn reverse_requires_a_reason_and_a_valid_payment()
 
 Blank reason is rejected; an unknown payment id returns `NotFound`; a second attempt on a reversed payment returns `Conflict` and writes nothing.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments test_06 test_07 reverse_requires`
 Expected: compile failure because `reverse` does not exist.
 
-- [ ] **Step 3: Implement reversal**
+- [x] **Step 3: Implement reversal**
 
 Add the loader for allocations already used by `get`, the reversal row insert, balance restoration, audit, and events. Use the same `insert_payment_event` helper as recording.
 
-- [ ] **Step 4: Run the payment tests**
+- [x] **Step 4: Run the payment tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test payments`
 Expected: all pass, including tests 6 and 7.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/payments.rs src-tauri/tests/payments.rs
@@ -572,15 +572,15 @@ git commit -m "feat: reverse payments atomically"
 - `payment_record(requestId, customerId, paymentDate, amountCents, method, reference?, notes?, allocations)`
 - `payment_reverse(paymentId, reason)`
 
-- [ ] **Step 1: Add thin handlers**
+- [x] **Step 1: Add thin handlers**
 
 Each command accepts `State<'_, Database>` and `State<'_, SecurityState>`, builds the service input, and delegates. No validation or SQL in the command layer. `payment_record` takes `allocations: Vec<PaymentAllocationInput>`, which deserializes camelCase fields.
 
-- [ ] **Step 2: Register the module and five handlers**
+- [x] **Step 2: Register the module and five handlers**
 
 Add `pub mod payments;` and the handlers to `tauri::generate_handler!`.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `cargo check --manifest-path src-tauri/Cargo.toml`
 Expected: success.
@@ -588,7 +588,7 @@ Expected: success.
 Run: `cargo test --manifest-path src-tauri/Cargo.toml`
 Expected: all Rust tests pass.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add src-tauri/src/commands/payments.rs src-tauri/src/commands/mod.rs src-tauri/src/lib.rs
@@ -620,7 +620,7 @@ git commit -m "feat: expose payment commands"
 - `StatusBadge` styles `valid` as success and `reversed` as danger.
 - API payloads send `search: emptyToNull(search)`, the status slug, and `customerId: customerId ?? null`.
 
-- [ ] **Step 1: Write the failing list test**
+- [x] **Step 1: Write the failing list test**
 
 In `src/features/payments/payments.test.tsx`, mock `@tauri-apps/api/core`, return the unlocked auth status, and handle `payments_list`. Use a payment fixture with receipt `RCPT-2026-000001`, method `evc_plus`, amount 20000, status `valid`, allocation count 1.
 
@@ -629,16 +629,16 @@ Assert:
 - Initial call is `payments_list` with `{ search: null, status: "all", customerId: null }`.
 - Typing "acme" in "Search payments" and selecting "Valid" sends `{ search: "acme", status: "valid", customerId: null }`.
 
-- [ ] **Step 2: Run the test to confirm failure**
+- [x] **Step 2: Run the test to confirm failure**
 
 Run: `npm test -- src/features/payments/payments.test.tsx`
 Expected: failure because the page and API do not exist.
 
-- [ ] **Step 3: Implement the API, list page, badge, and route**
+- [x] **Step 3: Implement the API, list page, badge, and route**
 
 Use the existing `invokeCommand`, `Input`, `StatusBadge`, `formatCents`, and table patterns. Keep the `/payments/new` and `/payments/:paymentId` routes for Tasks 8 and 9.
 
-- [ ] **Step 4: Run the test and build**
+- [x] **Step 4: Run the test and build**
 
 Run: `npm test -- src/features/payments/payments.test.tsx`
 Expected: pass.
@@ -646,7 +646,7 @@ Expected: pass.
 Run: `npm run build`
 Expected: success.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/payments/api.ts src/features/payments/PaymentsPage.tsx src/features/payments/payments.test.tsx src/features/contacts/StatusBadge.tsx src/app/router.tsx
@@ -678,7 +678,7 @@ git commit -m "feat: add payment history screen"
 - Submit sends integer cents, sends blank optional reference/notes as `null`, and reuses the same `requestId` for retries; generate it once per form mount. On success invalidate `paymentKeys.all`, `debtKeys.all`, and `customerKeys.all`, then navigate to `/payments/{id}` with replace.
 - Disable the confirm button while pending.
 
-- [ ] **Step 1: Write the failing form tests**
+- [x] **Step 1: Write the failing form tests**
 
 Add:
 
@@ -707,16 +707,16 @@ const recordPaymentLink = screen.getByRole("link", { name: "Record payment" });
 expect(recordPaymentLink).toHaveAttribute("href", "#/payments/new?customerId=cust-1");
 ```
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `npm test -- src/features/payments/payments.test.tsx src/features/customers/customers.test.tsx`
 Expected: failures because the form, route, and customer link do not exist.
 
-- [ ] **Step 3: Implement the form, link, and route**
+- [x] **Step 3: Implement the form, link, and route**
 
 Use the existing `Input`, `Textarea`, `Button`, `Link`, `parseDollarsToCents`, and `formatCents` patterns. Use a `useEffect` to map suggestion data to editable dollar-input rows. Do not perform financial arithmetic on floats; convert each row with `parseDollarsToCents` and sum integer cents.
 
-- [ ] **Step 4: Run the tests and build**
+- [x] **Step 4: Run the tests and build**
 
 Run: `npm test -- src/features/payments/payments.test.tsx src/features/customers/customers.test.tsx`
 Expected: pass.
@@ -724,7 +724,7 @@ Expected: pass.
 Run: `npm run build`
 Expected: success.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/payments/PaymentFormPage.tsx src/features/payments/payments.test.tsx src/features/customers/CustomerProfilePage.tsx src/features/customers/customers.test.tsx src/app/router.tsx
@@ -747,7 +747,7 @@ git commit -m "feat: add payment recording form"
 - Allocations table: debt link, debt date, previous balance, allocated amount, new balance. Show the reversal reason/date/administrator when reversed.
 - Valid payments show an inline reversal form with a required reason. Submit calls `payment_reverse`, then invalidates `paymentKeys.all`, `debtKeys.all`, and `customerKeys.all`. Reversed payments show the reversal details and no form/button.
 
-- [ ] **Step 1: Write the failing profile tests**
+- [x] **Step 1: Write the failing profile tests**
 
 Add:
 
@@ -769,16 +769,16 @@ it("shows reversal details and hides the reversal form when reversed", ...)
 
 Return a reversed payment with a reversal row. Assert the reason and date render and the "Reverse payment" button is absent.
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `npm test -- src/features/payments/payments.test.tsx`
 Expected: failures because the profile page and route do not exist.
 
-- [ ] **Step 3: Implement the profile and route**
+- [x] **Step 3: Implement the profile and route**
 
 Use the existing `DebtProfilePage` history/action patterns. Keep every displayed balance from the backend profile.
 
-- [ ] **Step 4: Run the tests and build**
+- [x] **Step 4: Run the tests and build**
 
 Run: `npm test -- src/features/payments/payments.test.tsx`
 Expected: pass.
@@ -786,7 +786,7 @@ Expected: pass.
 Run: `npm run build`
 Expected: success.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/payments/PaymentProfilePage.tsx src/features/payments/payments.test.tsx src/app/router.tsx
@@ -799,7 +799,7 @@ git commit -m "feat: add payment profile and reversal"
 - Modify: `README.md`, `CHANGELOG.md`, `IMPLEMENTATION_PLAN.md`
 - Modify: `docs/superpowers/plans/2026-12-13-milestone-6-payments.md`
 
-- [ ] **Step 1: Run the full gate**
+- [x] **Step 1: Run the full gate**
 
 ```text
 npm run lint
@@ -812,19 +812,19 @@ cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-- [ ] **Step 2: Fix every failure before proceeding**
+- [x] **Step 2: Fix every failure before proceeding**
 
-- [ ] **Step 3: Update status evidence**
+- [x] **Step 3: Update status evidence**
 
 - README status: Milestone 6 (Payments) complete, Milestone 7 (Receipts) next.
 - CHANGELOG: add a Milestone 6 section covering the company method migration, allocation suggestions, recording, receipt numbering, idempotency, reversal, UI screens, and test counts.
 - `IMPLEMENTATION_PLAN.md` Milestone 6: add a note that receipt numbers are reserved in M6 because the schema requires them; M7 owns receipt rendering, layouts, printing, and reprint flows.
 
-- [ ] **Step 4: Check off this plan and record evidence**
+- [x] **Step 4: Check off this plan and record evidence**
 
 Record the passing commands, Rust/frontend test counts, migration version, branch, and commit hashes under "Execution Evidence".
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add README.md CHANGELOG.md IMPLEMENTATION_PLAN.md docs/superpowers/plans/2026-12-13-milestone-6-payments.md
@@ -844,6 +844,17 @@ git commit -m "docs: record milestone 6 completion"
 ## Execution Evidence
 
 - Branch: `milestone-6-payments` (base `88bc1d1`)
-- Commits: (record per task)
+- Commits:
+  - Task 1 migration: `fe7b558`
+  - Task 2 read models and suggestions: `0682354`
+  - Task 3 recording and allocations: `6cda20c`
+  - Task 4 idempotency: `80a82eb`
+  - Task 5 reversal: `622d039`
+  - Task 6 Tauri commands: `5c6b389`
+  - Task 7 payment history UI: `c7b0056`
+  - Task 8 recording form UI: `680b519`
+  - Task 9 profile and reversal UI: `db8c79b`
+  - Task 10 docs and gate: this commit
 - Migration version: `0003_company_payment_methods.sql`
-- Full gate: (record date and test counts)
+- Full gate on 2026-12-14: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (8 files, 42 tests), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, `cargo test` (70 tests: 7 unit, 9 auth, 8 customers, 10 database, 12 debts, 4 guarantors, 2 migrations, 18 payments) — all exit 0.
+- Gate fixes: Prettier `endOfLine: "auto"` for Windows CRLF checkouts; `cargo fmt` applied to payment files.

@@ -56,6 +56,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Cancellation with a required reason that rejects valid allocations, clears any remaining balance with a full-balance decrease adjustment, writes a `debt_cancelled` event, and keeps all history
   - Eight thin Tauri commands, typed debt API, dollar-input parsing/formatting, debt list, form, and profile screens with action forms, and customer-profile debt history
   - Twelve debt integration tests and 35 frontend tests across 7 files (51 Rust tests total)
+- Payments (Milestone 6):
+  - Migration 0003 limits payment methods to Cash, EVC Plus, Sahal, Premier Wallet, Bank Transfer, and Other, with a required reference for Other
+  - Oldest-first allocation suggestions by `debt_date`, `created_at`, and `id`, with per-debt caps, exact-cent sums, payment-date floor against covered debt dates, and no future dates
+  - Whole-payment recording with `request_id` idempotency: an identical retry returns the recorded payment while a reused id with different details is rejected
+  - Yearly `RCPT-{YYYY}-{NNNNNN}` receipt numbers reserved inside the payment transaction with no sequence gaps on rollback
+  - Atomic payment, allocation, balance, event, and audit writes guarded by the balance invariant; zero balances become `paid`
+  - Whole-payment reversal once, with a required reason, previous/new allocation balances kept, balances restored, `payment_reversed` events, and `payment.reversed` audit entries
+  - Typed payment API plus history list, recording form with suggested and editable allocations, payment profile with allocation history, and reversal UI
+  - Eighteen payment integration tests and 42 frontend tests across 8 files (70 Rust tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -66,6 +75,8 @@ Milestone 3 (Authentication) is complete: setup, lock/unlock, rate limiting, ina
 Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-name warnings, search and status filters, archive guards, backend balance summaries, and read-only guarantor links are covered by 36 Rust tests and 25 frontend tests.
 
 Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 51 Rust tests and 35 frontend tests.
+
+Milestone 6 (Payments) is complete: company payment methods, oldest-first allocation suggestions, idempotent recording, yearly receipt numbering, atomic balances and events, whole-payment reversal, and the payment history, form, and profile screens are covered by 70 Rust tests and 42 frontend tests.
 
 ## [0.1.0] - TBD
 

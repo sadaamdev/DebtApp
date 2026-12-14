@@ -127,6 +127,8 @@ Deliverables:
 - Whole-payment reversal once, with reason, `payment_reversals` and events; per-debt previous and new balances stored.
 - Audit entry and financial events in the same transaction; balance invariant enforced.
 
+Note: receipt numbers are reserved in M6 because the schema requires them on every payment. M7 owns receipt rendering, A4/80mm layouts, COPY/REVERSED presentation, printing, and reprint flows.
+
 Exit criteria: tests 1-7, 9, 12, 13 pass; idempotency and rollback tests pass.
 
 Risks: floating-point temptation (forbidden); partial writes (covered by invariant and rollback tests).
