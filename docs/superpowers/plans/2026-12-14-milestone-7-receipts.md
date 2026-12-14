@@ -449,7 +449,7 @@ git commit -m "feat: add receipt read model"
 - File name: `{receipt_number}-{format}-{print_id}.pdf`.
 - PDF validation: 8 bytes–10 MiB and starts with `%PDF-`.
 
-- [ ] **Step 1: Write the failing print tests**
+- [x] **Step 1: Write the failing print tests**
 
 Append to `src-tauri/tests/receipts.rs` using a temporary directory for `receipts_dir`:
 
@@ -481,12 +481,12 @@ Use `const PDF: &[u8] = b"%PDF-1.4\n%%EOF";`. Assert:
 - Invalid format, empty/non-PDF/oversized bytes, and a legacy snapshot with blank company are `Validation` errors with no row/file.
 - A second original inserted directly is blocked by `idx_receipt_prints_original` (covered by Task 1; re-assert through the service conflict path).
 
-- [ ] **Step 2: Run the tests to confirm failure**
+- [x] **Step 2: Run the tests to confirm failure**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test receipts print_ receipt_read_model_exposes`
 Expected: FAIL — printing is not implemented.
 
-- [ ] **Step 3: Implement print tracking and storage**
+- [x] **Step 3: Implement print tracking and storage**
 
 Add `receipts_dir` to `AppPaths` and create it in `resolve`. Register the command in `lib.rs`.
 
@@ -494,12 +494,12 @@ Add `receipts_dir` to `AppPaths` and create it in `resolve`. Register the comman
 
 The command decodes base64 with `crypto::base64_decode`, calls `record_print`, then opens the file with `app.opener().open_path(file_path.clone(), None::<&str>)`. Opening failure is not a command failure: return `opened = false` and log a warning.
 
-- [ ] **Step 4: Run the receipt tests**
+- [x] **Step 4: Run the receipt tests**
 
 Run: `cargo test --manifest-path src-tauri/Cargo.toml --test receipts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/services/receipts.rs src-tauri/src/commands/receipts.rs src-tauri/src/settings.rs src-tauri/src/lib.rs src-tauri/tests/receipts.rs

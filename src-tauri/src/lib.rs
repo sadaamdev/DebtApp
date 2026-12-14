@@ -98,6 +98,7 @@ pub fn run() {
             commands::payments::payment_record,
             commands::payments::payment_reverse,
             commands::receipts::receipt_get,
+            commands::receipts::receipt_print,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HALAAL Debt Manager");

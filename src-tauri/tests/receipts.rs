@@ -655,3 +655,493 @@ async fn receipt_reports_legacy_backfill_without_total_balance() {
     assert!(receipt.allocations.is_empty());
     assert!(receipt.prints.is_empty());
 }
+
+const PDF: &[u8] = b"%PDF-1.4\n%%EOF";
+
+fn pdf_file_count(directory: &std::path::Path) -> usize {
+    match std::fs::read_dir(directory) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "pdf"))
+            .count(),
+        Err(_) => 0,
+    }
+}
+
+#[tokio::test]
+async fn first_print_is_original_and_writes_pdf() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Print Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-print",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-print",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-print", 1000)],
+    )
+    .await;
+    let receipt = receipts::get(&database, &state, &profile.payment.id)
+        .await
+        .expect("load receipt");
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    let outcome = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record first print");
+
+    assert!(!outcome.print.is_copy);
+    let path = std::path::Path::new(&outcome.file_path);
+    assert!(path.exists(), "print file must exist");
+    assert_eq!(std::fs::read(path).expect("read print file"), PDF);
+    let file_name = path
+        .file_name()
+        .expect("file name")
+        .to_string_lossy()
+        .to_string();
+    assert!(file_name.contains(&receipt.receipt_number));
+    assert!(file_name.contains("a4"));
+    assert!(file_name.ends_with(".pdf"));
+    assert_eq!(pdf_file_count(&receipts_dir), 1);
+}
+
+#[tokio::test]
+async fn later_prints_are_copies_across_formats() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Copy Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-copy",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-copy",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-copy", 1000)],
+    )
+    .await;
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record a4 print");
+    let copy = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "thermal_80mm",
+        true,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record 80mm copy");
+
+    assert!(copy.print.is_copy);
+    assert_eq!(pdf_file_count(&receipts_dir), 2);
+
+    let receipt = receipts::get(&database, &state, &profile.payment.id)
+        .await
+        .expect("load receipt after prints");
+    assert_eq!(receipt.prints.len(), 2);
+    assert!(receipt.next_print_is_copy);
+    assert!(
+        receipt
+            .prints
+            .iter()
+            .any(|print| !print.is_copy && print.format == "a4")
+    );
+    assert!(
+        receipt
+            .prints
+            .iter()
+            .any(|print| print.is_copy && print.format == "thermal_80mm")
+    );
+}
+
+#[tokio::test]
+async fn print_rejects_stale_copy_state_without_row_or_file() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Stale Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-stale",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-stale",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-stale", 1000)],
+    )
+    .await;
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record first print");
+    let error = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect_err("stale copy state must fail");
+    assert!(matches!(error, AppError::Conflict(message) if message.contains("print state")));
+
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipt_prints")
+        .fetch_one(database.pool())
+        .await
+        .expect("count print rows");
+    assert_eq!(rows, 1);
+    assert_eq!(pdf_file_count(&receipts_dir), 1);
+}
+
+#[tokio::test]
+async fn print_rejects_stale_reversal_state_without_row_or_file() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Reversal Print Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-print-reversal",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-print-reversal",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-print-reversal", 1000)],
+    )
+    .await;
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    let error = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        true,
+        PDF,
+    )
+    .await
+    .expect_err("stale reversal state must fail");
+    assert!(matches!(error, AppError::Conflict(message) if message.contains("status changed")));
+    assert_eq!(pdf_file_count(&receipts_dir), 0);
+
+    payments::reverse(&database, &state, &profile.payment.id, "Wrong entry.")
+        .await
+        .expect("reverse payment");
+    let outcome = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        true,
+        PDF,
+    )
+    .await
+    .expect("print reversed receipt");
+    assert!(!outcome.print.is_copy);
+    assert_eq!(pdf_file_count(&receipts_dir), 1);
+
+    let stale = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect_err("valid-state print of a reversed receipt must fail");
+    assert!(matches!(stale, AppError::Conflict(_)));
+}
+
+#[tokio::test]
+async fn print_rejects_invalid_format_pdf_and_legacy_receipts() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "Invalid Print Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-invalid-print",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-invalid-print",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-invalid-print", 1000)],
+    )
+    .await;
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    let invalid_format = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "thermal_58mm",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect_err("invalid format must fail");
+    assert!(matches!(invalid_format, AppError::Validation(_)));
+
+    for bytes in [Vec::new(), b"not a pdf".to_vec(), {
+        let mut oversized = vec![b' '; 10 * 1024 * 1024 + 1];
+        oversized[..5].copy_from_slice(b"%PDF-");
+        oversized
+    }] {
+        let error = receipts::record_print(
+            &database,
+            &state,
+            &receipts_dir,
+            &profile.payment.id,
+            "a4",
+            false,
+            false,
+            &bytes,
+        )
+        .await
+        .expect_err("invalid pdf must fail");
+        assert!(matches!(error, AppError::Validation(_)));
+    }
+
+    let now = crypto::now_iso();
+    sqlx::query(
+        "INSERT INTO payments (id, request_id, customer_id, payment_date, amount_cents, method, reference, notes, receipt_number, source_type, status, reversed_at, created_at, updated_at) \
+         VALUES ('pay-legacy-print', 'req-legacy-print', ?, ?, 100, 'cash', NULL, NULL, 'RCPT-2026-900003', 'new', 'valid', NULL, ?, ?)",
+    )
+    .bind(&customer_id)
+    .bind(&payment_date)
+    .bind(&now)
+    .bind(&now)
+    .execute(database.pool())
+    .await
+    .expect("insert legacy print payment");
+    sqlx::query(
+        "INSERT INTO receipt_snapshots (payment_id, company_name, company_address, company_phone, company_logo_id, customer_name, customer_phone, administrator, total_balance_after_cents, backfilled, created_at) \
+         VALUES ('pay-legacy-print', '', NULL, NULL, NULL, 'Invalid Print Customer', NULL, 'Administrator', NULL, 1, ?)",
+    )
+    .bind(&now)
+    .execute(database.pool())
+    .await
+    .expect("insert legacy print snapshot");
+    let legacy = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        "pay-legacy-print",
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect_err("legacy blank company must not print");
+    assert!(matches!(legacy, AppError::Validation(_)));
+
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipt_prints")
+        .fetch_one(database.pool())
+        .await
+        .expect("count print rows");
+    assert_eq!(rows, 0);
+    assert_eq!(pdf_file_count(&receipts_dir), 0);
+}
+
+#[tokio::test]
+async fn receipt_read_model_exposes_print_history_and_next_copy() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let customer_id = create_customer(&database, &state, "History Customer").await;
+    let debt_date = date_after(-5);
+    insert_debt(
+        &database,
+        "debt-history",
+        &customer_id,
+        "Tuition",
+        5000,
+        5000,
+        &debt_date,
+        "active",
+        &format!("{debt_date}T00:00:00Z"),
+    )
+    .await;
+    let payment_date = crypto::business_date();
+    let profile = record_payment(
+        &database,
+        &state,
+        "req-history",
+        &customer_id,
+        &payment_date,
+        1000,
+        vec![("debt-history", 1000)],
+    )
+    .await;
+    let receipts_dir = _temp_dir.path().join("receipts");
+
+    let first = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "a4",
+        false,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record a4 print");
+    let second = receipts::record_print(
+        &database,
+        &state,
+        &receipts_dir,
+        &profile.payment.id,
+        "thermal_80mm",
+        true,
+        false,
+        PDF,
+    )
+    .await
+    .expect("record 80mm copy");
+
+    let receipt = receipts::get(&database, &state, &profile.payment.id)
+        .await
+        .expect("load receipt history");
+    assert_eq!(receipt.prints.len(), 2);
+    assert!(receipt.next_print_is_copy);
+    assert!(
+        receipt
+            .prints
+            .iter()
+            .all(|print| !print.printed_at.is_empty())
+    );
+    assert!(
+        receipt
+            .prints
+            .iter()
+            .any(|print| print.id == first.print.id && !print.is_copy)
+    );
+    assert!(
+        receipt
+            .prints
+            .iter()
+            .any(|print| print.id == second.print.id && print.is_copy)
+    );
+}
