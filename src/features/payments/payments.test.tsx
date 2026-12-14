@@ -282,6 +282,63 @@ describe("payments", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("payment_record", expect.anything());
   });
 
+  it("skips zero suggested allocations for partial payments", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/new";
+    mockFormCommands([
+      suggestion("debt-old", "Tuition", 20000),
+      suggestion("debt-new", "Books", 0),
+    ]);
+
+    render(<App />);
+
+    await screen.findByRole("option", { name: /Acme Trading/ });
+    await user.selectOptions(screen.getByLabelText("Customer"), "cust-1");
+    await user.type(screen.getByLabelText("Amount (USD)"), "200.00");
+
+    expect(await screen.findByLabelText("Allocate to Tuition")).toHaveValue("200.00");
+    expect(screen.queryByLabelText("Allocate to Books")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Record payment" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "payment_record",
+        expect.objectContaining({
+          amountCents: 20000,
+          allocations: [{ debtId: "debt-old", amountCents: 20000 }],
+        }),
+      );
+    });
+  });
+
+  it("records a reference for non-Other methods", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/new";
+    mockFormCommands([suggestion("debt-old", "Tuition", 60000)]);
+
+    render(<App />);
+
+    await screen.findByRole("option", { name: /Acme Trading/ });
+    await user.selectOptions(screen.getByLabelText("Customer"), "cust-1");
+    await user.type(screen.getByLabelText("Amount (USD)"), "600.00");
+    await user.selectOptions(screen.getByLabelText("Method"), "bank_transfer");
+    await user.type(screen.getByLabelText("Reference"), "TXN-42");
+
+    await screen.findByLabelText("Allocate to Tuition");
+    await user.click(screen.getByRole("button", { name: "Record payment" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "payment_record",
+        expect.objectContaining({
+          method: "bank_transfer",
+          reference: "TXN-42",
+        }),
+      );
+    });
+  });
+
   it("renders allocation history and receipt details", async () => {
     window.location.hash = "#/payments/pay-1";
     mockProfileCommands(profile());

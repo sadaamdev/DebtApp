@@ -856,5 +856,6 @@ git commit -m "docs: record milestone 6 completion"
   - Task 9 profile and reversal UI: `db8c79b`
   - Task 10 docs and gate: this commit
 - Migration version: `0003_company_payment_methods.sql`
-- Full gate on 2026-12-14: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (8 files, 42 tests), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, `cargo test` (70 tests: 7 unit, 9 auth, 8 customers, 10 database, 12 debts, 4 guarantors, 2 migrations, 18 payments) — all exit 0.
+- Full gate on 2026-12-14: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (8 files, 44 tests), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, `cargo test` (70 tests: 7 unit, 9 auth, 8 customers, 10 database, 12 debts, 4 guarantors, 2 migrations, 18 payments) — all exit 0.
+- Final review fixes: zero-suggested allocation rows are no longer submitted (partial payments work), and the reference field is available for every method while still required for Other; covered by 2 new form tests (frontend now 44).
 - Gate fixes: Prettier `endOfLine: "auto"` for Windows CRLF checkouts; `cargo fmt` applied to payment files.

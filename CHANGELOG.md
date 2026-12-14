@@ -64,7 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Atomic payment, allocation, balance, event, and audit writes guarded by the balance invariant; zero balances become `paid`
   - Whole-payment reversal once, with a required reason, previous/new allocation balances kept, balances restored, `payment_reversed` events, and `payment.reversed` audit entries
   - Typed payment API plus history list, recording form with suggested and editable allocations, payment profile with allocation history, and reversal UI
-  - Eighteen payment integration tests and 42 frontend tests across 8 files (70 Rust tests total)
+  - Eighteen payment integration tests and 44 frontend tests across 8 files (70 Rust tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -76,7 +76,7 @@ Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-na
 
 Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 51 Rust tests and 35 frontend tests.
 
-Milestone 6 (Payments) is complete: company payment methods, oldest-first allocation suggestions, idempotent recording, yearly receipt numbering, atomic balances and events, whole-payment reversal, and the payment history, form, and profile screens are covered by 70 Rust tests and 42 frontend tests.
+Milestone 6 (Payments) is complete: company payment methods, oldest-first allocation suggestions, idempotent recording, yearly receipt numbering, atomic balances and events, whole-payment reversal, and the payment history, form, and profile screens are covered by 70 Rust tests and 44 frontend tests.
 
 ## [0.1.0] - TBD
 

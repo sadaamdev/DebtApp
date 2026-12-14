@@ -83,13 +83,15 @@ export function PaymentFormPage() {
       return;
     }
     setRows(
-      suggestions.map((suggestion) => ({
-        debtId: suggestion.debtId,
-        description: suggestion.description,
-        debtDate: suggestion.debtDate,
-        balanceCents: suggestion.currentBalanceCents,
-        amount: centsToDollarInput(suggestion.suggestedAmountCents),
-      })),
+      suggestions
+        .filter((suggestion) => suggestion.suggestedAmountCents > 0)
+        .map((suggestion) => ({
+          debtId: suggestion.debtId,
+          description: suggestion.description,
+          debtDate: suggestion.debtDate,
+          balanceCents: suggestion.currentBalanceCents,
+          amount: centsToDollarInput(suggestion.suggestedAmountCents),
+        })),
     );
   }, [suggestionsQuery.data]);
 
@@ -152,6 +154,9 @@ export function PaymentFormPage() {
       if (parsed.cents === null || parsed.cents < 0) {
         setFormError("Enter a valid amount for every allocation.");
         return;
+      }
+      if (parsed.cents === 0) {
+        continue;
       }
       if (parsed.cents > parsed.row.balanceCents) {
         setFormError(
@@ -264,19 +269,20 @@ export function PaymentFormPage() {
           </select>
         </div>
 
-        {method === "other" ? (
-          <div className="space-y-2">
-            <label htmlFor="payment-reference" className="text-sm font-medium">
-              Reference
-            </label>
-            <Input
-              id="payment-reference"
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              maxLength={255}
-            />
-          </div>
-        ) : null}
+        <div className="space-y-2">
+          <label htmlFor="payment-reference" className="text-sm font-medium">
+            Reference
+          </label>
+          <Input
+            id="payment-reference"
+            value={reference}
+            onChange={(event) => setReference(event.target.value)}
+            maxLength={255}
+          />
+          {method === "other" ? (
+            <p className="text-xs text-muted-foreground">Required for the Other method.</p>
+          ) : null}
+        </div>
 
         <div className="space-y-2">
           <label htmlFor="payment-notes" className="text-sm font-medium">
