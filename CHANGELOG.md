@@ -65,6 +65,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Whole-payment reversal once, with a required reason, previous/new allocation balances kept, balances restored, `payment_reversed` events, and `payment.reversed` audit entries
   - Typed payment API plus history list, recording form with suggested and editable allocations, payment profile with allocation history, and reversal UI
   - Eighteen payment integration tests and 44 frontend tests across 8 files (70 Rust tests total)
+- Receipts (Milestone 7):
+  - Migration 0004 adds append-only `company_logos`, `receipt_snapshots`, `receipt_snapshot_allocations`, and `receipt_prints`, with a new-payment-only snapshot guard, one-original partial index, and best-effort backfill for pre-M7 development payments
+  - Payment recording now requires a company name and freezes company, logo version, customer, administrator, total balance after payment, and ordered allocation details inside the payment transaction
+  - Versioned PNG/JPEG company logos stored in SQLite by SHA-256 (maximum 2 MiB) so database backups include them and historical receipts keep the logo used at payment time
+  - Company profile card in Settings with name, address, phone, logo upload, logo removal, and inline validation
+  - A4 (210×297mm) and dynamically sized 80mm receipt documents and PDFs rendered by jsPDF from one shared document model; 58mm is deferred
+  - Receipt screen with preview toggle, `ORIGINAL`/`COPY` labelling, `REVERSED` reversal details, print history, payment-list and payment-profile links
+  - Backend stores generated PDFs under the application data receipts directory, records each print, and opens the file with the system handler; stale COPY or reversal state returns a conflict
+  - Legacy backfilled receipts warn when the company was not captured and refuse printing when the frozen company name is empty
+  - Twelve receipt integration tests, two migration tests, five company tests, twenty-two payment tests, and 65 frontend tests across 11 files (93 Rust tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -77,6 +87,8 @@ Milestone 4 (Customers and guarantors) is complete: validated CRUD, duplicate-na
 Milestone 5 (Debts) is complete: validated creation, metadata edits, original-amount correction, increase/decrease adjustments, cancellation guards, guarantor links, list filters, and per-debt history are covered by 51 Rust tests and 35 frontend tests.
 
 Milestone 6 (Payments) is complete: company payment methods, oldest-first allocation suggestions, idempotent recording, yearly receipt numbering, atomic balances and events, whole-payment reversal, and the payment history, form, and profile screens are covered by 70 Rust tests and 44 frontend tests.
+
+Milestone 7 (Receipts) is implemented: atomic receipt snapshots, a versioned company logo and profile, A4 and dynamically sized 80mm PDFs from one document model, COPY and REVERSED marking, print history, and payment-screen receipt links are covered by 93 Rust tests and 65 frontend tests. Real-printer sign-off for A4 and 80mm remains a manual user step; 58mm is deferred.
 
 ## [0.1.0] - TBD
 

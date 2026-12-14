@@ -137,17 +137,21 @@ Risks: floating-point temptation (forbidden); partial writes (covered by invaria
 
 Goal: consistent, reprintable receipts.
 
+Status: implemented 2026-12-14. Automated evidence covers frozen snapshots, year rollover and gap-free numbering, A4/80mm document and PDF output, COPY/REVERSED flows, and print-state conflicts. Real-printer sign-off for A4 and 80mm remains a manual user step.
+
 Deliverables:
 
 - `RCPT-{YYYY}-{NNNNNN}` numbering inside the payment transaction; yearly sequences never reused.
-- A4 and 80mm layouts from stored payment-time values; optional 58mm only where the installed driver supports it.
-- One receipt per payment; reprints marked COPY; reversed receipts marked REVERSED with date and reference.
-- Company header and logo (copied into app data, size validated).
-- PDF generation and system print dialog integration.
+- One snapshot per new payment freezing company name/address/phone and logo version, customer name/phone, administrator, total balance after payment, and ordered allocation descriptions, dates, amounts, and balances.
+- A4 (210×297mm) and dynamically sized 80mm layouts from stored payment-time values; 58mm is deferred until the installed driver is verified.
+- One receipt per payment; the first print is ORIGINAL; reprints are marked COPY; reversed receipts are marked REVERSED with date, reason, and administrator.
+- Company profile in Settings with name/address/phone and SHA-256-deduplicated PNG/JPEG logo versions stored in SQLite (maximum 2 MiB), so backups include logos and old receipts keep their logo version.
+- jsPDF PDF generation from one shared document model; Rust stores the PDF under application data, records the print, and opens it with the existing system opener. No new Tauri plugins or capabilities.
+- Legacy backfilled receipts warn when the company profile was not captured and refuse printing when the frozen company name is empty.
 
-Exit criteria: numbering, year rollover, layout content, and COPY/REVERSED flows pass; real-printer sign-off recorded.
+Exit criteria: numbering, year rollover, snapshots, layout content, COPY/REVERSED flows, and print-state conflicts pass automated tests; real-printer sign-off is recorded as a manual user step.
 
-Risks: printer driver variance; font and measurement differences between screen and PDF.
+Risks: printer driver variance; font and measurement differences between screen and PDF; previously generated PDFs cannot be revoked after a reversal.
 
 ### Milestone 8 - Import
 

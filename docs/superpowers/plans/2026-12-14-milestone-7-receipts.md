@@ -749,7 +749,7 @@ git commit -m "feat: add company profile settings"
 - Modify: `DATABASE_SCHEMA.md`, `DATABASE_MIGRATIONS.md`, `ARCHITECTURE.md`, `TESTING.md`, `IMPLEMENTATION_PLAN.md`, `README.md`, `CHANGELOG.md`
 - Modify: `docs/superpowers/plans/2026-12-14-milestone-7-receipts.md`
 
-- [ ] **Step 1: Update the documentation**
+- [x] **Step 1: Update the documentation**
 
 - `DATABASE_SCHEMA.md`: four new tables, settings keys, append-only rules, backfill semantics.
 - `DATABASE_MIGRATIONS.md`: migration 0004 behavior and best-effort backfill.
@@ -759,7 +759,7 @@ git commit -m "feat: add company profile settings"
 - `README.md`: M7 implementation status; state that real-printer sign-off is pending and M8 is next.
 - `CHANGELOG.md`: M7 entry with the final test counts.
 
-- [ ] **Step 2: Run every gate command**
+- [x] **Step 2: Run every gate command**
 
 Run, in order, and capture results:
 
@@ -776,13 +776,13 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 Expected: every command exits 0. Fix issues in the owning task’s files, then rerun the failed command and the suite.
 
-- [ ] **Step 3: Record execution evidence**
+- [x] **Step 3: Record execution evidence**
 
 Tick every completed plan step. Add an **Execution Evidence** section at the bottom with commit range, test counts per target (show the `test result:` lines), gate outcomes, and this note:
 
 > Real-printer sign-off for A4 and 80mm remains a manual user step; automated tests verify document content, page sizes, COPY/REVERSED state, and print tracking only.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add DATABASE_SCHEMA.md DATABASE_MIGRATIONS.md ARCHITECTURE.md TESTING.md IMPLEMENTATION_PLAN.md README.md CHANGELOG.md docs/superpowers/plans/2026-12-14-milestone-7-receipts.md
@@ -793,10 +793,46 @@ git commit -m "docs: record milestone 7 implementation"
 
 ## Execution Evidence
 
-(Filled during execution.)
+Completed 2026-12-14.
 
-- Base commit: `b4237f2` (design doc) on `milestone-4-customers-guarantors`.
-- Task commits: TBD.
-- Gate results: TBD.
-- Automated test counts: TBD.
-- Real-printer sign-off: pending user verification.
+- Base commit: `c469350` (plan clarification; feature branch cut from `milestone-4-customers-guarantors`).
+- Feature commits: `07725bc` through the docs commit containing this evidence.
+- Task commits:
+  - Task 1: `07725bc` — receipt snapshot schema and migration tests.
+  - Task 2: `d496e2d` — company profile and versioned logo storage.
+  - Task 3: `4ef38ae` — frozen receipt data during payment recording.
+  - Task 4: `73e64f8` — receipt read model and `receipt_get`.
+  - Task 5: `aa64d87` — print tracking, PDF storage, and `receipt_print`.
+  - Task 6: `e030f94` — receipt document model and jsPDF renderer.
+  - Task 7: `c68a42d` — receipt screen, route, and payment links.
+  - Task 8: `48878da` — company profile settings card.
+  - Clippy fix: `9b195f8` — targeted allow for the plan-specified eight-argument print service.
+  - Task 9: docs commit containing this evidence.
+- Gate results (Windows, exit codes captured directly):
+  - `npm run lint` → 0
+  - `npm run format:check` → 0
+  - `npm run build` → 0
+  - `npm test` → 0
+  - `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` → 0
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → 0
+  - `cargo check --manifest-path src-tauri/Cargo.toml` → 0
+  - `cargo test --manifest-path src-tauri/Cargo.toml` → 0
+- Automated test counts:
+  - Frontend: `npm test` → 11 test files, 65 tests passed.
+  - Rust: 93 tests passed across all targets:
+    ```text
+    lib:                   test result: ok. 7 passed; 0 failed
+    auth:                  test result: ok. 9 passed; 0 failed
+    company:               test result: ok. 5 passed; 0 failed
+    customers:             test result: ok. 8 passed; 0 failed
+    database:              test result: ok. 10 passed; 0 failed
+    debts:                 test result: ok. 12 passed; 0 failed
+    guarantors:            test result: ok. 4 passed; 0 failed
+    migrations:            test result: ok. 4 passed; 0 failed
+    payments:              test result: ok. 22 passed; 0 failed
+    receipts:              test result: ok. 12 passed; 0 failed
+    main/doc-tests:        test result: ok. 0 passed; 0 failed
+    ```
+- Real-printer sign-off: pending user verification for A4 and 80mm.
+
+> Real-printer sign-off for A4 and 80mm remains a manual user step; automated tests verify document content, page sizes, COPY/REVERSED state, and print tracking only.

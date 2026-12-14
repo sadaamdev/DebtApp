@@ -106,11 +106,31 @@ Every financial transaction test checks the balance invariant inside the transac
 | M4 Customers and guarantors | CRUD, validation, search, archive rules (D8), zero-balance enforcement, profile data loading tests |
 | M5 Debts | Create/edit validation, original amount correction only before allocations, cancellation rules, due-date rules, guarantor linking; tests 10-11 pass |
 | M6 Payments | Tests 1-7, 9, 12, 13 pass; allocation and idempotency tests; transaction rollback tests |
-| M7 Receipts | Receipt numbering including year rollover and gap check; A4 and 80mm output content; COPY and REVERSED flows; real-printer manual sign-off |
+| M7 Receipts | Receipt numbering including year rollover and gap check; A4 and 80mm output content; COPY and REVERSED flows; frozen snapshots and company/logo versioning; print-state conflicts; real-printer manual sign-off (pending user step) |
 | M8 Import | Tests 14-16 pass; malformed rows block the file with a downloadable error report; duplicate detection; single-transaction execution |
 | M9 Dashboard and reports | Dashboard metrics and report formulas match fixtures; exports match filters and totals; date-range behavior |
 | M10 Backup and restore | Test 17 passes; auto-backup retention (30), verification, restore safety backup, schema rejection, new-password offer, recovery-passphrase restore |
 | M11 QA and release | Full regression, E2E matrix, manual Windows checklist, clean install and upgrade, second-computer restore, performance targets |
+
+### 7.1 M7 receipt automated evidence
+
+Rust (`cargo test`):
+
+- Migration 0004 backfills snapshots and allocations for pre-M7 payments and enforces the new append-only, logo-size, one-original, and new-payment-only guards.
+- Company settings validation, trimmed values, audit entries, PNG/JPEG sniffing, SHA-256 logo deduplication, 2 MiB rejection, and logo removal that keeps historical rows.
+- Payment snapshots freeze company, logo version, customer, administrator, total balance after payment, and ordered allocation descriptions, dates, amounts, and before/after balances; a missing company name or snapshot failure writes nothing.
+- Receipt reads are unchanged by customer, debt, company, logo, and administrator edits; reversal adds REVERSED data without changing the snapshot; legacy backfills report an unknown total.
+- Receipt numbers are gap-free, reset by payment year, survive reversal, and do not advance after a rollback.
+- First print is ORIGINAL, later prints are COPY across formats, stale COPY or reversal state is a conflict with no row or file, invalid PDFs and legacy blank-company receipts are refused, and print history drives `nextPrintIsCopy`.
+- A4 and dynamically sized 80mm PDFs are generated from one shared document model; missing or unreadable logos fall back to text; ORIGINAL/COPY and REVERSED/COPY combinations render.
+- The receipt screen renders frozen values, COPY/REVERSED states, print history, legacy warnings, expected print flags, and conflict retry guidance; payment screens link to receipts.
+
+Manual evidence remains required: check the A4 and 80mm items in section 9 on the company's real printers and record the machine, printer models, and date. Automated tests do not prove physical printer output.
+
+### 7.2 Deferred and documented limitations
+
+- 58mm receipt layout is not offered in M7; it remains deferred until the installed driver is verified.
+- A reversed payment does not revoke PDFs already generated or paper already handed to a customer. In-app rendering and future reprints show REVERSED; existing files are outside the application's control.
 
 ## 8. End-to-end scenarios
 
@@ -131,7 +151,7 @@ The full matrix runs in Milestone 11 against the packaged installer.
 
 - [ ] A4 receipt prints correctly on a real printer (layout, page break, fonts, amounts).
 - [ ] 80mm thermal receipt prints correctly on a real printer.
-- [ ] 58mm receipt prints only when the installed driver supports it; otherwise documentation explains the limitation.
+- [ ] 58mm receipt printing remains deferred; no 58mm layout is offered in M7 until the installed driver is verified.
 - [ ] Reprint shows the same receipt number marked COPY.
 - [ ] Reversed receipt is marked REVERSED with the reversal date and reference.
 - [ ] Clean install, upgrade over a previous version, and uninstall behave as documented.
@@ -181,6 +201,8 @@ A change is done when:
 
 - End-to-end testing is Windows-only because `tauri-driver` and WebView2 are required.
 - Printer tests depend on hardware and drivers; they are manual and must be recorded with model names.
+- A reversed payment does not revoke PDFs already generated or paper already handed out; only in-app rendering and future reprints show REVERSED.
+- jsPDF's built-in Helvetica covers Latin-1 only; non-Latin receipt fonts are out of scope for M7.
 - The canonical import fixture is synthetic; real imports are tested only with anonymized copies after M11 sign-off.
 - Startup and large-dataset timings are hardware-dependent; record the reference machine and dataset size.
 - SQLite rollback and process-kill behavior is tested on Windows; differences on other platforms are out of scope because the product is Windows-only.

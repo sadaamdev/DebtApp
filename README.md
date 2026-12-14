@@ -2,7 +2,7 @@
 
 Offline-first Windows desktop debt management application for HALAAL General Trading Company.
 
-Status: Milestone 6 (Payments) complete — build, lint, format, and tests passing. Milestone 7 (Receipts) is next.
+Status: Milestone 7 (Receipts) implemented — build, lint, format, and automated tests passing. Real-printer sign-off for A4 and 80mm is pending; Milestone 8 (Import) is next.
 
 ## Overview
 

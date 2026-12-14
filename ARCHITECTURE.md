@@ -95,7 +95,8 @@ Commands are named `<domain>.<action>`, for example:
 | `guarantors` | `list`, `get`, `create`, `update`, `archive`, `restore` |
 | `debts` | `list`, `get`, `create`, `update`, `cancel`, `adjust` |
 | `payments` | `record`, `list`, `get`, `reverse` |
-| `receipts` | `get` |
+| `receipts` | `get`, `print` |
+| `company` | `get`, `update`, `set_logo`, `remove_logo` |
 | `imports` | `preview`, `commit`, `list`, `get` |
 | `dashboard` | `summary` |
 | `reports` | `outstanding`, `collections`, `payment_methods`, `overdue`, `statement` |
@@ -174,12 +175,13 @@ src-tauri/src/
     guarantors.rs    guarantor service
     debts.rs         debt lifecycle, corrections, cancellation, adjustments
     payments.rs      payment recording, allocation, reversal
-    receipts.rs      receipt numbering and receipt data
+    receipts.rs      receipt read model, print tracking, PDF file storage
+    company.rs       company profile and versioned logos
     imports.rs       preview, validation, mapping, commit
     reports.rs       report queries and export data
     dashboard.rs     dashboard aggregates
     backup.rs        encrypted backup and restore
-    settings.rs      company details, logo path, preferences
+    settings.rs      settings keys and preferences
     audit.rs         activity log writes
   db/
     mod.rs           pool, pragmas, transaction helpers
@@ -212,7 +214,7 @@ src/
     customers/       list, profile, add/edit, archive
     debts/           list, details, add/edit, cancel, adjustments
     payments/        record payment, payment list
-    receipts/        receipt preview and print/reprint
+    receipts/        receipt document model, preview, print/reprint
     imports/         file selection, mapping, preview, error report
     reports/         report screens, filters, export
     backup/          backup, restore, auto-backup status
@@ -249,23 +251,24 @@ sequenceDiagram
   U->>H: payments.record(requestId, payload)
   H->>H: check unlocked session
   H->>S: execute(requestId, payload)
-  S->>S: validate amount, date, customer, method
+  S->>S: validate amount, date, customer, method, company name
   S->>D: BEGIN IMMEDIATE
   S->>D: load open debts (oldest first)
   S->>D: reject over-allocation / over-payment
   S->>D: reserve receipt number
   S->>D: insert payment, allocations
+  S->>D: insert frozen receipt snapshot and allocation snapshots
   S->>D: update debt balances and statuses
   S->>D: insert activity log and financial events
   S->>D: check balance invariant
   S->>D: COMMIT
-  S-->>H: receipt DTO
-  H-->>U: AppResult<Receipt>
+  S-->>H: payment profile DTO
+  H-->>U: AppResult<PaymentProfile>
 ```
 
 Guarantees:
 
-- One payment produces one receipt number.
+- One payment produces one receipt number and one frozen receipt snapshot; a snapshot failure rolls back the payment, allocations, and sequence advance together.
 - Allocations never exceed outstanding balances or the payment amount.
 - Amount above the customer's total outstanding is rejected.
 - Payment date cannot be in the future and cannot precede the debt date.
@@ -295,6 +298,15 @@ Guarantees:
 4. Commit in a single transaction: import batch, customers (or explicit matches), debts, imported payments and allocations, financial events, audit entry.
 5. No receipt numbers are generated for imported payments; re-import of the same file or normalized row is rejected.
 6. Write a summary and error report for the user.
+
+### 8.5 Print or reprint a receipt
+
+1. `receipt_get(payment_id)` reads the frozen snapshot, ordered allocations, append-only reversal, and print history in one read transaction. A missing snapshot is `NotFound`.
+2. The frontend builds one document model from the frozen data and renders the selected A4 or 80mm PDF with jsPDF.
+3. `receipt_print(payment_id, format, expected_copy, expected_reversed, pdf_base64)` validates the PDF magic and size, re-checks the payment status and frozen company name, writes the file under `data_dir/receipts/{receipt_number}-{format}-{print_id}.pdf`, and inserts the print row with the computed ORIGINAL/COPY flag.
+4. A stale COPY or reversal expectation is a `Conflict`; no print row is written and the just-written file is deleted. The partial unique index prevents a second original.
+5. After commit, the Rust command opens the saved PDF with the existing opener plugin. If opening fails, the print remains recorded and the command returns `opened = false` with the saved path.
+6. Printing is not a financial event and creates no audit row. Reverse a payment to mark future renderings REVERSED; previously generated PDF files are not revoked.
 
 ## 9. Transactions and Concurrency
 
@@ -349,10 +361,10 @@ See [SECURITY.md](SECURITY.md) and [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md
 | D6 | Re-import is blocked by file SHA-256 and by a normalized per-row hash, globally, even after renaming. Likely duplicate customers require confirmation. |
 | D7 | Payment method `other` requires a non-empty reference. |
 | D8 | A customer with an outstanding balance cannot be archived. Guarantors may be archived at any time. |
-| D9 | PDFs are generated with jsPDF at A4 and 80mm. Printing uses the default PDF handler. 58mm output is offered only when the installed driver supports it. Real-printer sign-off is required. |
+| D9 | PDFs are generated with jsPDF at A4 and 80mm. Printing hands the saved PDF to the default system handler from Rust. 58mm is deferred until a driver is verified. Real-printer sign-off is required. |
 | D10 | "Today" is the Rust local business date. "New debt today" means `source_type = 'new'` and `recorded_business_date = today`. |
 | D11 | Statements show full history by default, with an optional date range: opening balance, rows, running balance, closing balance. |
-| D12 | The company logo is copied into application data (PNG/JPG, at most 2 MB) and shown in the header and on receipts. |
+| D12 | Company logos are versioned PNG/JPEG rows in SQLite, deduplicated by SHA-256 and capped at 2 MiB each, so backups include them and historical receipts keep the logo version used at payment time. |
 | D13 | Import customer matching is explicit per row when ambiguous. An exact normalized phone may auto-match. Customers are never merged by name alone. |
 | D14 | The administrator display name is configurable (default `Administrator`) and is snapshotted onto receipts and audit entries. |
 | D15 | The recovery code is single-use. A new code is issued after a successful recovery reset. |
