@@ -186,8 +186,8 @@ export function PaymentFormPage() {
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight">Record payment</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Amounts are recorded in exact cents; the oldest debts are suggested first and every
-          amount can be edited before recording.
+          Amounts are recorded in exact cents; the oldest debts are suggested first and every amount
+          can be edited before recording.
         </p>
       </header>
 

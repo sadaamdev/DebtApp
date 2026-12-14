@@ -72,11 +72,8 @@ export interface PaymentCreateInput {
 
 export const paymentKeys = {
   all: ["payments"] as const,
-  list: (filters: {
-    search: string;
-    status: PaymentStatusFilter;
-    customerId: string | null;
-  }) => [...paymentKeys.all, "list", filters] as const,
+  list: (filters: { search: string; status: PaymentStatusFilter; customerId: string | null }) =>
+    [...paymentKeys.all, "list", filters] as const,
   profile: (paymentId: string) => [...paymentKeys.all, "profile", paymentId] as const,
   suggestions: (customerId: string, amountCents: number, paymentDate: string) =>
     [...paymentKeys.all, "suggestions", customerId, amountCents, paymentDate] as const,

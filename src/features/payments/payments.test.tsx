@@ -250,9 +250,7 @@ describe("payments", () => {
 
     await user.click(screen.getByRole("button", { name: "Record payment" }));
 
-    expect(
-      screen.getByText("A reference is required for the Other method."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("A reference is required for the Other method.")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("payment_record", expect.anything());
   });
 
@@ -298,14 +296,8 @@ describe("payments", () => {
     expect(screen.getByText("EVC Plus")).toBeInTheDocument();
     expect(screen.getByText("$500.00")).toBeInTheDocument();
     expect(screen.getByText("$300.00")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Tuition" })).toHaveAttribute(
-      "href",
-      "#/debts/debt-1",
-    );
-    expect(screen.getByRole("link", { name: "Books" })).toHaveAttribute(
-      "href",
-      "#/debts/debt-2",
-    );
+    expect(screen.getByRole("link", { name: "Tuition" })).toHaveAttribute("href", "#/debts/debt-1");
+    expect(screen.getByRole("link", { name: "Books" })).toHaveAttribute("href", "#/debts/debt-2");
     expect(invokeMock).toHaveBeenCalledWith("payment_get", { paymentId: "pay-1" });
   });
 

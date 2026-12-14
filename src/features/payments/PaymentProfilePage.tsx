@@ -238,8 +238,8 @@ function ReversalAction({
     <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
       <h2 className="text-sm font-semibold">Reverse payment</h2>
       <p className="mt-1 text-xs text-muted-foreground">
-        A reversal removes this payment from every debt it was allocated to and records the
-        reason. It cannot be undone.
+        A reversal removes this payment from every debt it was allocated to and records the reason.
+        It cannot be undone.
       </p>
       <form className="mt-3 max-w-xl space-y-3" onSubmit={submit}>
         <div className="space-y-2">

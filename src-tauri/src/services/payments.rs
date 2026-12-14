@@ -151,7 +151,11 @@ pub async fn list(
     rows.iter().map(map_payment).collect()
 }
 
-pub async fn get(db: &Database, state: &SecurityState, payment_id: &str) -> AppResult<PaymentProfile> {
+pub async fn get(
+    db: &Database,
+    state: &SecurityState,
+    payment_id: &str,
+) -> AppResult<PaymentProfile> {
     auth::require_session(db, state).await?;
     let payment = load_payment(db.pool(), payment_id)
         .await?
@@ -233,15 +237,19 @@ pub async fn suggest_allocations(
     Ok(suggestions)
 }
 
-pub async fn record(db: &Database, state: &SecurityState, input: PaymentInput) -> AppResult<PaymentProfile> {
+pub async fn record(
+    db: &Database,
+    state: &SecurityState,
+    input: PaymentInput,
+) -> AppResult<PaymentProfile> {
     let actor = auth::require_session(db, state).await?;
     let input = clean_payment_input(input)?;
 
     let payment_id = crypto::new_uuid()?;
     let now = crypto::now_iso();
-    let receipt_year: i32 = input.payment_date[..4]
-        .parse()
-        .map_err(|_| AppError::Internal("A stored payment date has an invalid year.".to_string()))?;
+    let receipt_year: i32 = input.payment_date[..4].parse().map_err(|_| {
+        AppError::Internal("A stored payment date has an invalid year.".to_string())
+    })?;
 
     let customer_id = input.customer_id;
     let payment_date = input.payment_date;
@@ -600,7 +608,9 @@ fn clean_reason(reason: &str) -> AppResult<String> {
 fn clean_payment_input(input: PaymentInput) -> AppResult<PaymentInput> {
     let request_id = input.request_id.trim().to_string();
     if request_id.is_empty() {
-        return Err(AppError::Validation("A request id is required.".to_string()));
+        return Err(AppError::Validation(
+            "A request id is required.".to_string(),
+        ));
     }
     if request_id.chars().count() > MAX_REQUEST_ID_LENGTH {
         return Err(AppError::Validation(format!(

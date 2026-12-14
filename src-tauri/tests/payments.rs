@@ -89,10 +89,12 @@ fn payment_input(
         notes: None,
         allocations: allocations
             .into_iter()
-            .map(|(debt_id, allocation_cents)| payments::PaymentAllocationInput {
-                debt_id: debt_id.to_string(),
-                amount_cents: allocation_cents,
-            })
+            .map(
+                |(debt_id, allocation_cents)| payments::PaymentAllocationInput {
+                    debt_id: debt_id.to_string(),
+                    amount_cents: allocation_cents,
+                },
+            )
             .collect(),
     }
 }
@@ -302,10 +304,15 @@ async fn test_13_suggestions_follow_oldest_first_order() {
     );
 
     let earlier_payment_date = date_after(-70);
-    let suggestions =
-        payments::suggest_allocations(&database, &state, &customer_id, 70000, &earlier_payment_date)
-            .await
-            .expect("suggest allocations for an earlier date");
+    let suggestions = payments::suggest_allocations(
+        &database,
+        &state,
+        &customer_id,
+        70000,
+        &earlier_payment_date,
+    )
+    .await
+    .expect("suggest allocations for an earlier date");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0].debt_id, "debt-c");
     assert_eq!(suggestions[0].suggested_amount_cents, 10000);
@@ -538,10 +545,7 @@ async fn payment_list_filters_and_profile_include_allocations_and_reversal() {
     let by_name = payments::list(&database, &state, Some("acme".to_string()), None, None)
         .await
         .expect("search by customer name");
-    let ids: Vec<&str> = by_name
-        .iter()
-        .map(|payment| payment.id.as_str())
-        .collect();
+    let ids: Vec<&str> = by_name.iter().map(|payment| payment.id.as_str()).collect();
     assert_eq!(ids, vec!["pay-valid", "pay-rev"]);
 
     let by_reference = payments::list(
@@ -580,7 +584,10 @@ async fn payment_list_filters_and_profile_include_allocations_and_reversal() {
     assert_eq!(profile.payment.id, "pay-rev");
     assert_eq!(profile.allocations.len(), 2);
     assert_eq!(profile.allocations[0].debt_id, "debt-1");
-    assert_eq!(profile.allocations[0].debt_description.as_deref(), Some("January debt"));
+    assert_eq!(
+        profile.allocations[0].debt_description.as_deref(),
+        Some("January debt")
+    );
     assert_eq!(profile.allocations[0].amount_cents, 5000);
     assert_eq!(profile.allocations[0].previous_balance_cents, 5000);
     assert_eq!(profile.allocations[0].new_balance_cents, 0);
@@ -605,7 +612,14 @@ async fn test_01_partial_payment_reduces_balance_and_stays_active() {
         .await
         .expect("create debt");
 
-    let input = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let input = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
     let profile = payments::record(&database, &state, input)
         .await
         .expect("record payment");
@@ -655,12 +669,26 @@ async fn test_02_second_payment_clears_debt_and_marks_paid() {
         .await
         .expect("create debt");
 
-    let first = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let first = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
     payments::record(&database, &state, first)
         .await
         .expect("record first payment");
 
-    let second = payment_input("req-2", &customer_id, &today, 30000, "cash", vec![(&debt.id, 30000)]);
+    let second = payment_input(
+        "req-2",
+        &customer_id,
+        &today,
+        30000,
+        "cash",
+        vec![(&debt.id, 30000)],
+    );
     let profile = payments::record(&database, &state, second)
         .await
         .expect("record second payment");
@@ -673,13 +701,12 @@ async fn test_02_second_payment_clears_debt_and_marks_paid() {
         profile.payment.receipt_number.as_deref(),
         Some(expected_receipt.as_str())
     );
-    let allocation_total = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM payment_allocations WHERE debt_id = ?",
-    )
-    .bind(&debt.id)
-    .fetch_one(database.pool())
-    .await
-    .expect("count debt allocations");
+    let allocation_total =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM payment_allocations WHERE debt_id = ?")
+            .bind(&debt.id)
+            .fetch_one(database.pool())
+            .await
+            .expect("count debt allocations");
     assert_eq!(allocation_total, 2);
 }
 
@@ -768,7 +795,10 @@ async fn test_04_allocation_above_debt_balance_is_rejected_without_writes() {
         count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
         0
     );
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
     assert_eq!(
         count(
             &database,
@@ -819,7 +849,10 @@ async fn test_05_payment_above_customer_total_is_rejected_without_writes() {
         count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
         0
     );
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
     assert_eq!(debt_balance(&database, &first.id).await, 30000);
     assert_eq!(debt_balance(&database, &second.id).await, 20000);
 }
@@ -864,7 +897,10 @@ async fn test_12_future_or_pre_debt_payment_date_is_rejected() {
         count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
         0
     );
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
     assert_eq!(
         count(
             &database,
@@ -894,9 +930,13 @@ async fn record_validates_methods_references_and_allocation_structure() {
     let debt = debts::create(&database, &state, debt_input(&customer_id, 50000, &today))
         .await
         .expect("create debt");
-    let other_debt = debts::create(&database, &state, debt_input(&other_customer_id, 50000, &today))
-        .await
-        .expect("create other customer debt");
+    let other_debt = debts::create(
+        &database,
+        &state,
+        debt_input(&other_customer_id, 50000, &today),
+    )
+    .await
+    .expect("create other customer debt");
     let cancelled_debt = debts::create(&database, &state, debt_input(&customer_id, 30000, &today))
         .await
         .expect("create cancellable debt");
@@ -904,7 +944,16 @@ async fn record_validates_methods_references_and_allocation_structure() {
         .await
         .expect("cancel debt");
 
-    let base = |request_id: &str| payment_input(request_id, &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let base = |request_id: &str| {
+        payment_input(
+            request_id,
+            &customer_id,
+            &today,
+            20000,
+            "cash",
+            vec![(&debt.id, 20000)],
+        )
+    };
 
     let invalid_inputs: Vec<payments::PaymentInput> = vec![
         payments::PaymentInput {
@@ -1024,7 +1073,10 @@ async fn record_validates_methods_references_and_allocation_structure() {
         count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
         0
     );
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -1038,9 +1090,13 @@ async fn receipt_numbers_are_yearly_and_roll_over() {
     let current_year: i32 = today[..4].parse().expect("parse current year");
     let previous_year = current_year - 1;
     let debt_date = format!("{previous_year}-01-15");
-    let debt = debts::create(&database, &state, debt_input(&customer_id, 2000, &debt_date))
-        .await
-        .expect("create previous-year debt");
+    let debt = debts::create(
+        &database,
+        &state,
+        debt_input(&customer_id, 2000, &debt_date),
+    )
+    .await
+    .expect("create previous-year debt");
 
     let december_payment_date = format!("{previous_year}-12-31");
     let january_payment_date = format!("{current_year}-01-01");
@@ -1077,21 +1133,22 @@ async fn receipt_numbers_are_yearly_and_roll_over() {
         Some(format!("RCPT-{current_year}-000001").as_str())
     );
 
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 2);
-    let december_last: i64 = sqlx::query_scalar(
-        "SELECT last_value FROM receipt_sequences WHERE year = ?",
-    )
-    .bind(previous_year)
-    .fetch_one(database.pool())
-    .await
-    .expect("read previous-year sequence");
-    let january_last: i64 = sqlx::query_scalar(
-        "SELECT last_value FROM receipt_sequences WHERE year = ?",
-    )
-    .bind(current_year)
-    .fetch_one(database.pool())
-    .await
-    .expect("read current-year sequence");
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        2
+    );
+    let december_last: i64 =
+        sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+            .bind(previous_year)
+            .fetch_one(database.pool())
+            .await
+            .expect("read previous-year sequence");
+    let january_last: i64 =
+        sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+            .bind(current_year)
+            .fetch_one(database.pool())
+            .await
+            .expect("read current-year sequence");
     assert_eq!(december_last, 1);
     assert_eq!(january_last, 1);
 }
@@ -1115,9 +1172,19 @@ async fn failed_audit_insert_rolls_back_payment_receipt_and_allocations() {
     .await
     .expect("create failing trigger");
 
-    let input = payment_input("req-1", &customer_id, &today, 20000, "cash", vec![(&debt.id, 20000)]);
+    let input = payment_input(
+        "req-1",
+        &customer_id,
+        &today,
+        20000,
+        "cash",
+        vec![(&debt.id, 20000)],
+    );
     let result = payments::record(&database, &state, input).await;
-    assert!(result.is_err(), "the forced audit failure must reject the payment");
+    assert!(
+        result.is_err(),
+        "the forced audit failure must reject the payment"
+    );
 
     sqlx::query("DROP TRIGGER test_fail_audit_insert")
         .execute(database.pool())
@@ -1129,7 +1196,10 @@ async fn failed_audit_insert_rolls_back_payment_receipt_and_allocations() {
         count(&database, "SELECT COUNT(*) FROM payment_allocations").await,
         0
     );
-    assert_eq!(count(&database, "SELECT COUNT(*) FROM receipt_sequences").await, 0);
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM receipt_sequences").await,
+        0
+    );
     assert_eq!(
         count(
             &database,
@@ -1178,8 +1248,10 @@ async fn concurrent_payments_cannot_over_allocate_one_debt() {
         vec![(&debt.id, 30000)],
     );
 
-    let (first_result, second_result) =
-        tokio::join!(payments::record(&database, &state, first), payments::record(&database, &state, second));
+    let (first_result, second_result) = tokio::join!(
+        payments::record(&database, &state, first),
+        payments::record(&database, &state, second)
+    );
     let successes = [&first_result, &second_result]
         .into_iter()
         .filter(|result| result.is_ok())
@@ -1194,13 +1266,12 @@ async fn concurrent_payments_cannot_over_allocate_one_debt() {
     assert_eq!(debt_balance(&database, &debt.id).await, 20000);
 
     let current_year: i32 = today[..4].parse().expect("parse current year");
-    let sequence: i64 = sqlx::query_scalar(
-        "SELECT last_value FROM receipt_sequences WHERE year = ?",
-    )
-    .bind(current_year)
-    .fetch_one(database.pool())
-    .await
-    .expect("read receipt sequence");
+    let sequence: i64 =
+        sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+            .bind(current_year)
+            .fetch_one(database.pool())
+            .await
+            .expect("read receipt sequence");
     assert_eq!(sequence, 1);
     database.verify_invariant().await.expect("verify invariant");
 }
@@ -1289,11 +1360,12 @@ async fn test_09_duplicate_request_id_returns_the_recorded_payment() {
     );
 
     let current_year: i32 = today[..4].parse().expect("parse current year");
-    let sequence: i64 = sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
-        .bind(current_year)
-        .fetch_one(database.pool())
-        .await
-        .expect("read receipt sequence");
+    let sequence: i64 =
+        sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+            .bind(current_year)
+            .fetch_one(database.pool())
+            .await
+            .expect("read receipt sequence");
     assert_eq!(sequence, 1);
 }
 
@@ -1354,7 +1426,9 @@ async fn test_06_reversal_restores_balances_and_records_once() {
     .await
     .expect("read allocation");
     let amount: i64 = allocation.try_get("amount_cents").expect("amount");
-    let previous: i64 = allocation.try_get("previous_balance_cents").expect("previous");
+    let previous: i64 = allocation
+        .try_get("previous_balance_cents")
+        .expect("previous");
     let new_balance: i64 = allocation.try_get("new_balance_cents").expect("new");
     assert_eq!((amount, previous, new_balance), (50000, 50000, 0));
 
@@ -1536,10 +1610,11 @@ async fn duplicate_request_id_with_different_payload_is_rejected() {
     );
 
     let current_year: i32 = today[..4].parse().expect("parse current year");
-    let sequence: i64 = sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
-        .bind(current_year)
-        .fetch_one(database.pool())
-        .await
-        .expect("read receipt sequence");
+    let sequence: i64 =
+        sqlx::query_scalar("SELECT last_value FROM receipt_sequences WHERE year = ?")
+            .bind(current_year)
+            .fetch_one(database.pool())
+            .await
+            .expect("read receipt sequence");
     assert_eq!(sequence, 1);
 }
