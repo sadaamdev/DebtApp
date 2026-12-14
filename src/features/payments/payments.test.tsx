@@ -83,6 +83,51 @@ function recordedProfile(): PaymentProfile {
   };
 }
 
+function profile(overrides: Partial<PaymentProfile> = {}): PaymentProfile {
+  return {
+    payment: payment({ amountCents: 25000 }),
+    allocations: [
+      {
+        id: "alloc-1",
+        debtId: "debt-1",
+        debtDescription: "Tuition",
+        debtDate: "2026-01-05",
+        amountCents: 20000,
+        previousBalanceCents: 50000,
+        newBalanceCents: 30000,
+        createdAt: "2026-02-01T10:00:00Z",
+      },
+      {
+        id: "alloc-2",
+        debtId: "debt-2",
+        debtDescription: "Books",
+        debtDate: "2026-01-10",
+        amountCents: 5000,
+        previousBalanceCents: 90000,
+        newBalanceCents: 85000,
+        createdAt: "2026-02-01T10:00:00Z",
+      },
+    ],
+    reversal: null,
+    ...overrides,
+  };
+}
+
+function mockProfileCommands(result: PaymentProfile) {
+  invokeMock.mockImplementation(async (command) => {
+    if (command === "auth_status" || command === "auth_activity") {
+      return unlockedStatus;
+    }
+    if (command === "payment_get") {
+      return result;
+    }
+    if (command === "payment_reverse") {
+      return result;
+    }
+    throw new Error(`unexpected command: ${command}`);
+  });
+}
+
 function todayIsoDate(): string {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -237,5 +282,75 @@ describe("payments", () => {
       screen.getByText("The allocation amounts must equal the payment amount."),
     ).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("payment_record", expect.anything());
+  });
+
+  it("renders allocation history and receipt details", async () => {
+    window.location.hash = "#/payments/pay-1";
+    mockProfileCommands(profile());
+
+    render(<App />);
+
+    expect(await screen.findByText("RCPT-2026-000001")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Acme Trading" })).toHaveAttribute(
+      "href",
+      "#/customers/cust-1",
+    );
+    expect(screen.getByText("EVC Plus")).toBeInTheDocument();
+    expect(screen.getByText("$500.00")).toBeInTheDocument();
+    expect(screen.getByText("$300.00")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Tuition" })).toHaveAttribute(
+      "href",
+      "#/debts/debt-1",
+    );
+    expect(screen.getByRole("link", { name: "Books" })).toHaveAttribute(
+      "href",
+      "#/debts/debt-2",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("payment_get", { paymentId: "pay-1" });
+  });
+
+  it("reverses a payment with a reason", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/payments/pay-1";
+    mockProfileCommands(profile());
+
+    render(<App />);
+
+    await user.type(await screen.findByLabelText("Reversal reason"), "Wrong allocation");
+    await user.click(screen.getByRole("button", { name: "Reverse payment" }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("payment_reverse", {
+        paymentId: "pay-1",
+        reason: "Wrong allocation",
+      });
+    });
+  });
+
+  it("shows reversal details and hides the reversal form when reversed", async () => {
+    window.location.hash = "#/payments/pay-1";
+    mockProfileCommands(
+      profile({
+        payment: payment({
+          amountCents: 25000,
+          status: "reversed",
+          reversedAt: "2026-02-05T09:00:00Z",
+        }),
+        reversal: {
+          id: "rev-1",
+          reason: "Wrong allocation",
+          reversedBusinessDate: "2026-02-05",
+          administrator: "Owner",
+          createdAt: "2026-02-05T09:00:00Z",
+        },
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByText("Wrong allocation")).toBeInTheDocument();
+    expect(screen.getByText(/2026-02-05/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reverse payment" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reversal reason")).not.toBeInTheDocument();
   });
 });

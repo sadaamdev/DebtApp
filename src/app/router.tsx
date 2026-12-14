@@ -15,6 +15,7 @@ import { GuarantorFormPage } from "@/features/guarantors/GuarantorFormPage";
 import { GuarantorProfilePage } from "@/features/guarantors/GuarantorProfilePage";
 import { GuarantorsPage } from "@/features/guarantors/GuarantorsPage";
 import { PaymentFormPage } from "@/features/payments/PaymentFormPage";
+import { PaymentProfilePage } from "@/features/payments/PaymentProfilePage";
 import { PaymentsPage } from "@/features/payments/PaymentsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
@@ -45,6 +46,7 @@ export function AppRouter() {
             <Route path="/debts/:debtId/edit" element={<DebtFormPage />} />
             <Route path="/payments" element={<PaymentsPage />} />
             <Route path="/payments/new" element={<PaymentFormPage />} />
+            <Route path="/payments/:paymentId" element={<PaymentProfilePage />} />
             <Route path="/guarantors" element={<GuarantorsPage />} />
             <Route path="/guarantors/new" element={<GuarantorFormPage />} />
             <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />
