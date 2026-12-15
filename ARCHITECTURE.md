@@ -293,12 +293,13 @@ Guarantees:
 ### 8.4 Import
 
 1. `import_inspect(path, sheet?)` validates the session, extension (`.csv`, `.xlsx`, `.xls`), 10 MiB size, and 20,000-row cap; it reads the file once, computes SHA-256, detects CSV delimiters/BOM, lists Excel sheets, and returns headers and sample rows. An already-imported SHA-256 is reported before mapping.
-2. `import_preview(request)` applies the explicit column mapping and method: Method A opening balances or Method B known history (one sheet, optional debt-key grouping, ordered payments). It builds records, validates every row, computes normalized row hashes, and matches customers. Preview is stateless; no staging table or partial rows are written.
+2. `import_preview(request)` applies the explicit column mapping and method: Method A opening balances or Method B known history (one sheet, optional debt-key grouping, ordered payments). It builds records, validates every row, computes normalized row hashes, and matches customers. Preview is stateless; no staging table or partial rows are written. Blank-only files and CSV rows whose field count differs from the header are rejected; a missing opening date is a row error.
 3. Any invalid row blocks the whole file. `import_save_error_report` re-reads the file with the same request and fingerprint and writes a CSV with the row-level problems.
 4. Likely duplicates and same-name matches are warnings, not auto-links. An exact unique phone may suggest a customer; ambiguous matches and same-name-only rows require an explicit per-row choice or acknowledgement. Archived customers cannot be linked.
-5. `import_commit` re-reads the file, verifies SHA-256 against the preview plus a fingerprint of sheet/method/mapping/date settings, re-validates, and checks file-level and row-level duplicates again inside one transaction. The transaction writes the import batch, imported rows, customers, guarantors, debts, imported payments and allocations, financial events, and one audit entry. Any failure rolls everything back.
+5. `import_commit` reads the file once, verifies SHA-256 against the preview plus a fingerprint of sheet/method/mapping/date settings, and re-validates and re-checks file-level and row-level duplicates from that same parse inside one transaction. The transaction writes the import batch, imported rows, customers, guarantors, debts, imported payments and allocations, financial events, and one audit entry. Any failure rolls everything back.
 6. Imported payments copy historical dates, amounts, and methods exactly; unknown values stay null and are never invented. They receive no receipt numbers and are excluded from "Collected today".
 7. Re-import of the same file bytes (including a rename) is blocked by the unique `file_sha256`; a normalized row hash blocks the same row in a different file. `import_list` and `import_get` return batches and row references for history.
+8. File reading, parsing, validation, and error-report rendering run in blocking tasks so the async command runtime stays responsive.
 
 ### 8.5 Print or reprint a receipt
 

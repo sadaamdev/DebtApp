@@ -129,7 +129,7 @@ Manual evidence remains required: check the A4 and 80mm items in section 9 on th
 
 ### 7.2 M8 import automated evidence
 
-Rust (`cargo test`, 29 import integration tests in `src-tauri/tests/imports.rs`):
+Rust (`cargo test`, 35 import integration tests in `src-tauri/tests/imports.rs`):
 
 - CSV inspection reports headers, rows, and SHA-256; duplicate headers and unknown extensions are rejected; semicolon delimiters and one leading BOM are handled; XLSX sheet listing and real Excel dates are read; an unlocked session is required.
 - The canonical fixture previews and commits 3 opening balances totalling exactly $4,227; blanks stay null and the two same-name customers remain separate.
@@ -138,6 +138,9 @@ Rust (`cargo test`, 29 import integration tests in `src-tauri/tests/imports.rs`)
 - Same-name warnings require explicit acknowledgement; an exact normalized phone suggests an existing customer; conflicting debt-key fields, a phone missing from the anchor row, and blank Excel rows before the last data row are handled without inventing values.
 - Method B groups by debt key, orders payments by date, preserves original dates, blocks over-allocation on grouped and single rows, uses the selected date format for opening date columns, and accepts a debt-only anchor row followed by payment rows.
 - Ambiguous phone matches can be resolved with an explicit customer choice; archived customers cannot be linked; a row can link to an earlier row's customer but not a later row.
+- A missing per-row opening date with no batch date blocks the file instead of dropping the record; blank-only files and CSV rows whose width differs from the header are rejected, so no empty batch can commit.
+- Keyed rows accept case/spacing-equivalent guarantors, validate later-row phones with the contact rules, reject a phone missing from the anchor, and return commit rows in physical order.
+- Commit parses the checked file once, and file parsing, validation, and error-report rendering run in blocking tasks rather than on the async runtime.
 - Imported payments create no receipt numbers and are excluded from `collected_cents_on`; history lists batches newest first with row references.
 
 Frontend (`npm test`, 13 import tests in `src/features/imports/imports.test.tsx`):
@@ -145,7 +148,7 @@ Frontend (`npm test`, 13 import tests in `src/features/imports/imports.test.tsx`
 - File selection and header display, Excel sheet switching, already-imported blocking, required name/amount mappings, method and mapping request payloads, row errors with commit disabled, error-report saving, warning acknowledgement, customer choices and commit summary, ambiguous-match choices, newest-first history, and imported-payment batch detail.
 - Payment screens hide receipt links and receipt actions for imported payments; two additional payment tests cover this.
 
-Full gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (82 tests, 12 files), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, and `cargo test` (130 tests, 0 failures) all pass.
+Full gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (82 tests, 12 files), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, and `cargo test` (136 tests, 0 failures) all pass.
 
 ### 7.3 Deferred and documented limitations
 
