@@ -1286,3 +1286,196 @@ async fn lists_import_history_and_reads_rows() {
         .expect_err("missing batch");
     assert!(matches!(error, AppError::NotFound(_)));
 }
+
+#[tokio::test]
+async fn opening_balance_row_without_any_date_is_an_error() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "missing-date.csv",
+        "Customer,Amount,OpeningDate\nTest Missing,100,\nTest Dated,200,2024-01-01\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            opening_amount: Some(1),
+            opening_date: Some(2),
+            ..ColumnMapping::default()
+        },
+        opening_balance_date: None,
+        ..method_a_amount_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.row_number == 2 && error.field.as_deref() == Some("openingDate")),
+        "{:?}",
+        preview.errors
+    );
+    assert_eq!(preview.records.len(), 1);
+}
+
+#[tokio::test]
+async fn a_file_with_only_blank_data_rows_is_rejected() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(&temp_dir, "blank-rows.csv", "Customer,Amount\n,\n");
+
+    let request = method_a_amount_request(path);
+    let error = imports::preview(&database, &state, &request)
+        .await
+        .expect_err("blank-only file");
+    assert!(matches!(error, AppError::Validation(_)));
+}
+
+#[tokio::test]
+async fn csv_rows_must_be_as_wide_as_the_header() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "short-row.csv",
+        "Customer,Amount,Phone\nTest Short,100\n",
+    );
+
+    let error = imports::inspect(&database, &state, &path, None)
+        .await
+        .expect_err("short row");
+    assert!(matches!(error, AppError::Validation(_)));
+
+    let long = write_file(
+        &temp_dir,
+        "long-row.csv",
+        "Customer,Amount\nTest Long,100,extra\n",
+    );
+    let request = method_a_amount_request(long);
+    let error = imports::preview(&database, &state, &request)
+        .await
+        .expect_err("long row");
+    assert!(matches!(error, AppError::Validation(_)));
+}
+
+#[tokio::test]
+async fn keyed_rows_accept_equivalent_guarantor_spelling() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "group-guarantor.csv",
+        "Customer,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod,Guarantor\n\
+         Test Guarantor,1000,2024-01-01,D1,2024-02-01,100,cash,Test Guarantor\n\
+         Test Guarantor,1000,2024-01-01,D1,2024-03-01,100,cash,test  guarantor\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            original_amount: Some(1),
+            debt_date: Some(2),
+            debt_key: Some(3),
+            payment_date: Some(4),
+            payment_amount: Some(5),
+            payment_method: Some(6),
+            guarantor: Some(7),
+            ..ColumnMapping::default()
+        },
+        ..method_b_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(preview.errors.is_empty(), "{:?}", preview.errors);
+    assert!(preview.can_commit);
+}
+
+#[tokio::test]
+async fn keyed_rows_reject_an_invalid_phone_instead_of_ignoring_it() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "group-invalid-phone.csv",
+        "Customer,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod,Phone\n\
+         Test Phone,1000,2024-01-01,D1,,,,\n\
+         Test Phone,1000,2024-01-01,D1,2024-02-01,100,cash,not-a-phone\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            original_amount: Some(1),
+            debt_date: Some(2),
+            debt_key: Some(3),
+            payment_date: Some(4),
+            payment_amount: Some(5),
+            payment_method: Some(6),
+            phone: Some(7),
+            ..ColumnMapping::default()
+        },
+        ..method_b_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.row_number == 3 && error.field.as_deref() == Some("phone")),
+        "{:?}",
+        preview.errors
+    );
+}
+
+#[tokio::test]
+async fn commit_returns_rows_in_physical_order() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "interleaved-keys.csv",
+        "Customer,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod\n\
+         Test Order,1000,2024-01-01,D1,,,\n\
+         Test Order,500,2024-01-02,D2,,,\n\
+         Test Order,1000,2024-01-01,D1,2024-02-01,100,cash\n",
+    );
+    let request = method_b_request(path);
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(preview.errors.is_empty(), "{:?}", preview.errors);
+
+    let detail = imports::commit(
+        &database,
+        &state,
+        &commit_request(
+            &preview,
+            &request,
+            Vec::new(),
+            preview
+                .warnings
+                .iter()
+                .map(|warning| warning.key.clone())
+                .collect(),
+        ),
+    )
+    .await
+    .expect("commit");
+
+    let row_numbers: Vec<u32> = detail.rows.iter().map(|row| row.row_number).collect();
+    assert_eq!(row_numbers, vec![2, 3, 4]);
+}

@@ -7,7 +7,7 @@ use crate::services::{auth, crypto};
 use super::validate::normalize_text;
 use super::{
     CommitRequest, ImportBatchDetail, ImportBatchSummary, ImportRowDetail, ImportSummary,
-    ImportWarning, RecordDraft, insert_activity, insert_batch, prepare, update_summary,
+    ImportWarning, RecordDraft, insert_activity, insert_batch, update_summary,
 };
 
 #[derive(Debug, Clone)]
@@ -23,7 +23,8 @@ pub(crate) async fn commit(
     request: &CommitRequest,
 ) -> AppResult<ImportBatchDetail> {
     let actor = auth::require_session(db, state).await?;
-    let parsed = super::file::read_file(&request.preview.path, request.preview.sheet.as_deref())?;
+    let parsed =
+        super::read_import_file(&request.preview.path, request.preview.sheet.as_deref()).await?;
     if parsed.file.sha256 != request.preview_sha256 {
         return Err(AppError::Conflict(
             "The file changed after preview. Preview it again.".to_string(),
@@ -44,7 +45,7 @@ pub(crate) async fn commit(
         ));
     }
 
-    let prepared = prepare(db, &request.preview).await?;
+    let prepared = super::prepare_parsed(db, parsed, &request.preview).await?;
     if prepared.preview.file_already_imported.is_some() {
         return Err(AppError::Conflict(
             "This file has already been imported.".to_string(),
@@ -58,6 +59,11 @@ pub(crate) async fn commit(
             first.row_number,
             first.message
         )));
+    }
+    if prepared.records.is_empty() {
+        return Err(AppError::Validation(
+            "The file has no data rows.".to_string(),
+        ));
     }
     if prepared
         .records
@@ -91,6 +97,11 @@ pub(crate) async fn commit(
         .rows
         .len()
         .saturating_sub(prepared.parsed.trailing_blank_rows) as i64;
+    if rows_total == 0 {
+        return Err(AppError::Validation(
+            "The file has no data rows.".to_string(),
+        ));
+    }
     let method = request.preview.method;
     let mut summary = ImportSummary {
         method: method.as_str().to_string(),
@@ -443,6 +454,7 @@ pub(crate) async fn commit(
                     created_at: now.clone(),
                     summary: summary.clone(),
                 };
+                rows_detail.sort_by_key(|row| row.row_number);
                 Ok(ImportBatchDetail {
                     batch,
                     rows: rows_detail,

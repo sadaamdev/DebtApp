@@ -515,6 +515,12 @@ fn build_opening_balances(
             continue;
         }
         let (Some(name), Some(amount), Some(date)) = (name, amount, date) else {
+            errors.push(issue(
+                row,
+                None,
+                "incomplete_record",
+                "Each opening balance needs a customer name, amount, and date.",
+            ));
             continue;
         };
         let normalized_phone = phone.as_ref().map(|(_, normalized)| normalized.clone());
@@ -567,6 +573,7 @@ fn build_known_history(
 
     if mapping.debt_key.is_some() {
         let mut groups: Vec<(String, Vec<&RawRow>)> = Vec::new();
+        let mut group_indexes: HashMap<String, usize> = HashMap::new();
         for row in &rows {
             let key = cell_text(row, mapping.debt_key).unwrap_or_default();
             if key.trim().is_empty() {
@@ -579,9 +586,10 @@ fn build_known_history(
                 continue;
             }
             let normalized = normalize_text(&key);
-            if let Some((_, group)) = groups.iter_mut().find(|(value, _)| *value == normalized) {
-                group.push(row);
+            if let Some(index) = group_indexes.get(&normalized) {
+                groups[*index].1.push(row);
             } else {
+                group_indexes.insert(normalized.clone(), groups.len());
                 groups.push((normalized, vec![row]));
             }
         }
@@ -716,27 +724,28 @@ fn build_keyed_group(
                 Err(error) => errors.push(error_issue(row, "name", error)),
             }
         }
-        if let Some(value) = cell_text(row, mapping.phone) {
-            let digits = contacts::phone_digits(&value);
-            if !digits.is_empty() && normalized_phone.as_deref() != Some(digits.as_str()) {
-                errors.push(issue(
-                    row,
-                    Some("phone"),
-                    "conflicting_debt_field",
-                    "This row's phone does not match the first row of its debt key.",
-                ));
-            }
-        }
-        if let Some(value) = cell_text(row, mapping.guarantor)
-            && !value.is_empty()
-            && guarantor.as_deref() != Some(value.trim())
+        if let Some((_, digits)) = clean_phone_cell(row, mapping.phone, &mut errors)
+            && normalized_phone.as_deref() != Some(digits.as_str())
         {
             errors.push(issue(
                 row,
-                Some("guarantor"),
+                Some("phone"),
                 "conflicting_debt_field",
-                "This row's guarantor does not match the first row of its debt key.",
+                "This row's phone does not match the first row of its debt key.",
             ));
+        }
+        if let Some(value) = cell_text(row, mapping.guarantor) {
+            let matches_anchor = guarantor
+                .as_deref()
+                .is_some_and(|anchor| normalize_text(anchor) == normalize_text(&value));
+            if !matches_anchor {
+                errors.push(issue(
+                    row,
+                    Some("guarantor"),
+                    "conflicting_debt_field",
+                    "This row's guarantor does not match the first row of its debt key.",
+                ));
+            }
         }
         if let Some(value) =
             cell_amount_optional(row, mapping.original_amount, "originalAmount", &mut errors)
@@ -1153,15 +1162,24 @@ fn opening_date(
     {
         return cell_date_of(row, cell, "openingDate", request.date_format, today, errors);
     }
-    request.opening_balance_date.as_deref().and_then(|value| {
-        match parse_date(value, DateFormat::Iso, today) {
+    match request.opening_balance_date.as_deref() {
+        Some(value) => match parse_date(value, DateFormat::Iso, today) {
             Ok(date) => Some(date),
             Err(error) => {
                 errors.push(error_issue(row, "openingDate", error));
                 None
             }
+        },
+        None => {
+            errors.push(issue(
+                row,
+                Some("openingDate"),
+                "missing_date",
+                "Enter an opening date.",
+            ));
+            None
         }
-    })
+    }
 }
 
 fn cell_text(row: &RawRow, mapping: Option<usize>) -> Option<String> {

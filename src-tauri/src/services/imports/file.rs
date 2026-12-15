@@ -158,7 +158,7 @@ fn read_csv(mut file: ImportFileInfo, bytes: &[u8]) -> AppResult<ParsedFile> {
         let record = result.map_err(|_| {
             AppError::Validation(format!("CSV row {} could not be read.", index + 2))
         })?;
-        let mut cells: Vec<Cell> = record
+        let cells: Vec<Cell> = record
             .iter()
             .map(|value| {
                 if value.trim().is_empty() {
@@ -168,14 +168,13 @@ fn read_csv(mut file: ImportFileInfo, bytes: &[u8]) -> AppResult<ParsedFile> {
                 }
             })
             .collect();
-        if cells.len() > width {
+        if cells.len() != width {
             return Err(AppError::Validation(format!(
                 "CSV row {} has {} fields but the header has {width}.",
                 index + 2,
                 cells.len()
             )));
         }
-        cells.resize(width, Cell::Empty);
         rows.push(RawRow {
             row_number: (index + 2) as u32,
             cells,
@@ -194,6 +193,11 @@ fn read_csv(mut file: ImportFileInfo, bytes: &[u8]) -> AppResult<ParsedFile> {
     }
 
     let trailing_blank_rows = rows.iter().rev().take_while(|row| row.is_blank()).count();
+    if trailing_blank_rows == rows.len() {
+        return Err(AppError::Validation(
+            "The file has no data rows.".to_string(),
+        ));
+    }
     file.sheet = None;
     Ok(ParsedFile {
         file,
@@ -303,6 +307,11 @@ fn read_excel(file: ImportFileInfo, path: &Path, requested: Option<&str>) -> App
 
     let trailing_blank_rows = rows.iter().rev().take_while(|row| row.is_blank()).count();
     rows.truncate(rows.len() - trailing_blank_rows);
+    if rows.is_empty() {
+        return Err(AppError::Validation(
+            "The file has no data rows.".to_string(),
+        ));
+    }
 
     Ok(ParsedFile {
         file: ImportFileInfo {

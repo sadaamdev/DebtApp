@@ -3,6 +3,7 @@ pub(crate) mod file;
 pub(crate) mod validate;
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -318,7 +319,7 @@ pub struct PaymentDraft {
 }
 
 pub(crate) struct PreparedImport {
-    pub parsed: ParsedFile,
+    pub parsed: Arc<ParsedFile>,
     pub preview: ImportPreview,
     pub records: Vec<RecordDraft>,
     pub customers: CustomerIndex,
@@ -337,6 +338,14 @@ pub fn fingerprint(file_sha256: &str, request: &PreviewRequest) -> String {
     file::sha256_hex(&serde_json::to_vec(&payload).unwrap_or_default())
 }
 
+async fn read_import_file(path: &str, sheet: Option<&str>) -> AppResult<ParsedFile> {
+    let path = path.to_string();
+    let sheet = sheet.map(str::to_string);
+    tokio::task::spawn_blocking(move || file::read_file(&path, sheet.as_deref()))
+        .await
+        .map_err(|_| AppError::Internal("The import file could not be read.".to_string()))?
+}
+
 pub async fn inspect(
     db: &Database,
     state: &auth::SecurityState,
@@ -344,7 +353,7 @@ pub async fn inspect(
     sheet: Option<&str>,
 ) -> AppResult<ImportInspection> {
     auth::require_session(db, state).await?;
-    let parsed = file::read_file(path, sheet)?;
+    let parsed = read_import_file(path, sheet).await?;
     let existing = load_batch_by_sha(db.pool(), &parsed.file.sha256).await?;
     let sample_rows = parsed
         .rows
@@ -375,9 +384,24 @@ pub async fn preview(
 }
 
 pub(crate) async fn prepare(db: &Database, request: &PreviewRequest) -> AppResult<PreparedImport> {
-    let parsed = file::read_file(&request.path, request.sheet.as_deref())?;
-    validate_mapping(&parsed, request)?;
-    let build = build_records(&parsed, request)?;
+    let parsed = read_import_file(&request.path, request.sheet.as_deref()).await?;
+    prepare_parsed(db, parsed, request).await
+}
+
+pub(crate) async fn prepare_parsed(
+    db: &Database,
+    parsed: ParsedFile,
+    request: &PreviewRequest,
+) -> AppResult<PreparedImport> {
+    let parsed = Arc::new(parsed);
+    let build_parsed = Arc::clone(&parsed);
+    let build_request = request.clone();
+    let build = tokio::task::spawn_blocking(move || {
+        validate_mapping(&build_parsed, &build_request)?;
+        build_records(&build_parsed, &build_request)
+    })
+    .await
+    .map_err(|_| AppError::Internal("The import validation task failed.".to_string()))??;
     let customers = CustomerIndex::load(db.pool()).await?;
     let existing_file = load_batch_by_sha(db.pool(), &parsed.file.sha256).await?;
     let mut errors = build.errors;
@@ -561,7 +585,10 @@ pub(crate) async fn prepare(db: &Database, request: &PreviewRequest) -> AppResul
             .count() as i64,
     };
     let preview_fingerprint = fingerprint(&parsed.file.sha256, request);
-    let can_commit = errors.is_empty() && existing_file.is_none() && duplicate_hashes.is_empty();
+    let can_commit = errors.is_empty()
+        && existing_file.is_none()
+        && duplicate_hashes.is_empty()
+        && !records.is_empty();
 
     let preview = ImportPreview {
         file: parsed.file.clone(),
@@ -750,9 +777,15 @@ pub async fn save_error_report(
             "The file has no errors to report.".to_string(),
         ));
     }
-    let report = render_error_report(&prepared.preview);
-    std::fs::write(path, report)
-        .map_err(|_| AppError::Validation("The error report could not be saved.".to_string()))?;
+    let report_preview = prepared.preview.clone();
+    let report_path = path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let report = render_error_report(&report_preview);
+        std::fs::write(&report_path, report)
+            .map_err(|_| AppError::Validation("The error report could not be saved.".to_string()))
+    })
+    .await
+    .map_err(|_| AppError::Internal("The error report task failed.".to_string()))??;
     Ok(())
 }
 
