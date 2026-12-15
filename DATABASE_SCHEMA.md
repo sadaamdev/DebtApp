@@ -297,6 +297,8 @@ Indexes: unique `idx_import_batches_sha (file_sha256)`, `idx_import_batches_date
 
 Invalid files never reach this table because validation blocks commit. A failed transaction leaves no batch row.
 
+Milestone 8 populates this table from `import_commit`; it requires no schema change. The batch row is inserted inside the same transaction as its customers, debts, payments, events, and audit entry, and `summary_json` carries the counts and cent totals shown in import history.
+
 ### 3.12 `imported_rows`
 
 Row-level traceability and duplicate protection.
@@ -312,6 +314,8 @@ Row-level traceability and duplicate protection.
 | `payment_id` | TEXT | NULL, FK `payments(id)` ON DELETE RESTRICT |
 | `created_at` | TEXT | NOT NULL |
 | Unique | — | `(import_batch_id, row_number)` |
+
+Milestone 8 writes one row per source data row during the same commit, resolving `customer_id`, `debt_id`, and `payment_id` to the inserted records. The global unique `row_hash` blocks re-import of a normalized row even when the file bytes change or the file is renamed. No schema change was needed for M8.
 
 ### 3.13 `receipt_sequences`
 

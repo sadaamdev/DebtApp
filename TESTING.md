@@ -54,7 +54,7 @@ The canonical import sample contains exactly:
 | Test Customer B | $1,493 | 610000001 | Test Guarantor |
 | Test Customer B | $1,982 | 610000002 | (blank) |
 
-The expected imported total is **$4,227** across 3 debts. The two "Test Customer B" rows must remain separate customers because the UI cannot prove they are the same person; blanks must be stored as null, not as empty strings.
+The expected imported total is **$4,227** across 3 debts. The two "Test Customer B" rows must remain separate customers because the UI cannot prove they are the same person; blanks must be stored as null, not as empty strings. The committed fixture is `src-tauri/tests/fixtures/imports/canonical-opening-balances.csv`; `src-tauri/tests/imports.rs` asserts the preview and commit totals, nulls, and separate customer records.
 
 Additional fixtures cover: a $500 debt with a $200 payment (tests 1-2), two debts owned by one customer for allocation ordering (tests 3 and 13), and a nearly exhausted balance for over-allocation tests (test 4). Backup fixtures are generated at test time, not committed, because each uses a random salt and nonce.
 
@@ -127,7 +127,27 @@ Rust (`cargo test`):
 
 Manual evidence remains required: check the A4 and 80mm items in section 9 on the company's real printers and record the machine, printer models, and date. Automated tests do not prove physical printer output.
 
-### 7.2 Deferred and documented limitations
+### 7.2 M8 import automated evidence
+
+Rust (`cargo test`, 29 import integration tests in `src-tauri/tests/imports.rs`):
+
+- CSV inspection reports headers, rows, and SHA-256; duplicate headers and unknown extensions are rejected; semicolon delimiters and one leading BOM are handled; XLSX sheet listing and real Excel dates are read; an unlocked session is required.
+- The canonical fixture previews and commits 3 opening balances totalling exactly $4,227; blanks stay null and the two same-name customers remain separate.
+- An invalid amount blocks the whole file; error reports contain row details, raw rows, and a BOM; no rows are written until the file is clean.
+- Re-import of the same file and of a renamed copy is blocked by SHA-256; a changed file SHA with the same normalized row is blocked by row hash; commit rejects a file changed after preview and a changed interpretation of the same file.
+- Same-name warnings require explicit acknowledgement; an exact normalized phone suggests an existing customer; conflicting debt-key fields, a phone missing from the anchor row, and blank Excel rows before the last data row are handled without inventing values.
+- Method B groups by debt key, orders payments by date, preserves original dates, blocks over-allocation on grouped and single rows, uses the selected date format for opening date columns, and accepts a debt-only anchor row followed by payment rows.
+- Ambiguous phone matches can be resolved with an explicit customer choice; archived customers cannot be linked; a row can link to an earlier row's customer but not a later row.
+- Imported payments create no receipt numbers and are excluded from `collected_cents_on`; history lists batches newest first with row references.
+
+Frontend (`npm test`, 13 import tests in `src/features/imports/imports.test.tsx`):
+
+- File selection and header display, Excel sheet switching, already-imported blocking, required name/amount mappings, method and mapping request payloads, row errors with commit disabled, error-report saving, warning acknowledgement, customer choices and commit summary, ambiguous-match choices, newest-first history, and imported-payment batch detail.
+- Payment screens hide receipt links and receipt actions for imported payments; two additional payment tests cover this.
+
+Full gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (82 tests, 12 files), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, and `cargo test` (130 tests, 0 failures) all pass.
+
+### 7.3 Deferred and documented limitations
 
 - 58mm receipt layout is not offered in M7; it remains deferred until the installed driver is verified.
 - A reversed payment does not revoke PDFs already generated or paper already handed to a customer. In-app rendering and future reprints show REVERSED; existing files are outside the application's control.

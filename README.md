@@ -2,12 +2,13 @@
 
 Offline-first Windows desktop debt management application for HALAAL General Trading Company.
 
-Status: Milestone 7 (Receipts) implemented — build, lint, format, and automated tests passing. Real-printer sign-off for A4 and 80mm is pending; Milestone 8 (Import) is next.
+Status: Milestone 8 (Import) implemented — build, lint, format, and automated tests passing. Real-printer sign-off for A4 and 80mm is pending; Milestone 9 (Dashboard and reports) is next.
 
 ## Overview
 
 - Single-administrator debt ledger for a paper-ledger trading company.
 - Runs fully offline: login, debts, payments, reports and printing never require internet.
+- Imports existing CSV and Excel ledgers with explicit column mapping, full-file validation, a downloadable error report, duplicate blocking, and a single-transaction commit.
 - Local SQLite database; amounts stored as integer cents (USD).
 - Tauri v2 shell, React 19 + TypeScript frontend, Rust backend, SQLx database access.
 - Financial history is append-only: payments are reversed (never deleted), adjustments are recorded, every financial operation produces an audit entry.

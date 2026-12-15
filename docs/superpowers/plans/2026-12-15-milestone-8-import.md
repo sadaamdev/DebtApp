@@ -1058,3 +1058,11 @@ Report the branch, commit, gates, test counts, review verdict, and deferred mino
 **Review Focus tests**
 
 Each of the five focus lines has a named test in Tasks 1, 2, 3, 4, 6, and 7, as listed in the section.
+
+## Task Evidence
+
+- Tasks 1-9 (backend parse, mapping, validation, matching, commit, history, error report): `cargo test --manifest-path src-tauri/Cargo.toml --test imports` -> 29 passed, 0 failed. Fixture `src-tauri/tests/fixtures/imports/canonical-opening-balances.csv` previews and commits exactly $4,227. Review fixes added coverage for a debt-only Method B anchor row, committing an ambiguous phone match with an explicit customer choice, rejecting an archived customer, and earlier/later row-link rules.
+- Tasks 10-13 (frontend API, wizard, history, imported-payment receipt rules): `npm test` -> 12 files, 82 tests passed; `npm run lint`, `npm run format:check`, and `npm run build` -> exit 0.
+- Task 14 gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test`, `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `cargo test --manifest-path src-tauri/Cargo.toml` -> all exit 0; Rust total 130 passed, 0 failed.
+- Task 14 review: whole-branch review requested against `0844219..e1ce78e`; findings and fixes recorded in the final report.
+

@@ -97,7 +97,7 @@ Commands are named `<domain>.<action>`, for example:
 | `payments` | `record`, `list`, `get`, `reverse` |
 | `receipts` | `get`, `print` |
 | `company` | `get`, `update`, `set_logo`, `remove_logo` |
-| `imports` | `preview`, `commit`, `list`, `get` |
+| `imports` | `inspect`, `preview`, `commit`, `list`, `get`, `save_error_report` |
 | `dashboard` | `summary` |
 | `reports` | `outstanding`, `collections`, `payment_methods`, `overdue`, `statement` |
 | `backup` | `create`, `restore`, `list`, `verify` |
@@ -177,7 +177,7 @@ src-tauri/src/
     payments.rs      payment recording, allocation, reversal
     receipts.rs      receipt read model, print tracking, PDF file storage
     company.rs       company profile and versioned logos
-    imports.rs       preview, validation, mapping, commit
+    imports.rs       inspect, preview, validation, mapping, commit, history, error report
     reports.rs       report queries and export data
     dashboard.rs     dashboard aggregates
     backup.rs        encrypted backup and restore
@@ -292,12 +292,13 @@ Guarantees:
 
 ### 8.4 Import
 
-1. Parse the file and validate structure, required columns, amounts, dates, and duplicates.
-2. Build a preview: valid rows, invalid rows, likely duplicates, matched customers.
-3. Any invalid row blocks the whole file.
-4. Commit in a single transaction: import batch, customers (or explicit matches), debts, imported payments and allocations, financial events, audit entry.
-5. No receipt numbers are generated for imported payments; re-import of the same file or normalized row is rejected.
-6. Write a summary and error report for the user.
+1. `import_inspect(path, sheet?)` validates the session, extension (`.csv`, `.xlsx`, `.xls`), 10 MiB size, and 20,000-row cap; it reads the file once, computes SHA-256, detects CSV delimiters/BOM, lists Excel sheets, and returns headers and sample rows. An already-imported SHA-256 is reported before mapping.
+2. `import_preview(request)` applies the explicit column mapping and method: Method A opening balances or Method B known history (one sheet, optional debt-key grouping, ordered payments). It builds records, validates every row, computes normalized row hashes, and matches customers. Preview is stateless; no staging table or partial rows are written.
+3. Any invalid row blocks the whole file. `import_save_error_report` re-reads the file with the same request and fingerprint and writes a CSV with the row-level problems.
+4. Likely duplicates and same-name matches are warnings, not auto-links. An exact unique phone may suggest a customer; ambiguous matches and same-name-only rows require an explicit per-row choice or acknowledgement. Archived customers cannot be linked.
+5. `import_commit` re-reads the file, verifies SHA-256 against the preview plus a fingerprint of sheet/method/mapping/date settings, re-validates, and checks file-level and row-level duplicates again inside one transaction. The transaction writes the import batch, imported rows, customers, guarantors, debts, imported payments and allocations, financial events, and one audit entry. Any failure rolls everything back.
+6. Imported payments copy historical dates, amounts, and methods exactly; unknown values stay null and are never invented. They receive no receipt numbers and are excluded from "Collected today".
+7. Re-import of the same file bytes (including a rename) is blocked by the unique `file_sha256`; a normalized row hash blocks the same row in a different file. `import_list` and `import_get` return batches and row references for history.
 
 ### 8.5 Print or reprint a receipt
 

@@ -75,6 +75,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Backend stores generated PDFs under the application data receipts directory, records each print, and opens the file with the system handler; stale COPY or reversal state returns a conflict
   - Legacy backfilled receipts warn when the company was not captured and refuse printing when the frozen company name is empty
   - Twelve receipt integration tests, two migration tests, five company tests, twenty-two payment tests, and 65 frontend tests across 11 files (93 Rust tests total)
+- Import (Milestone 8):
+  - CSV, XLSX, and XLS inspection with BOM and delimiter detection, Excel sheet selection, real Excel dates, a 10 MiB / 20,000-row cap, SHA-256 file identity, and in-file header/row checks
+  - Explicit column mapping for Method A opening balances and Method B known history, including date formats, opening balance dates, debt keys, and optional payment columns
+  - Full-file validation for amounts, dates, required fields, conflicting debt-key fields, per-debt over-allocation, duplicate headers, and duplicate rows; any invalid row blocks the file and a CSV error report can be downloaded
+  - File-level re-import blocking by SHA-256 (including renamed copies), global normalized row-hash blocking, and likely-duplicate warnings that require explicit acknowledgement
+  - Customer matching by unique normalized phone, same-name warnings that never merge customers, explicit choices for ambiguous or same-name-only rows, and archived customers excluded from linking
+  - One-transaction commit of the batch, customers, guarantors, debts, imported payments and allocations, financial events, and audit entry; copied dates and amounts are never invented
+  - Imported payments create no receipt numbers and are excluded from "Collected today"; the canonical fixture imports exactly $4,227 with blanks stored as null and same-name customers kept separate
+  - Import wizard (file, mapping, preview, errors, warnings, choices, result) and import history with batch detail, plus receipt links hidden for imported payments
+  - Twenty-nine import integration tests and 82 frontend tests across 12 files (130 Rust tests total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -89,6 +99,8 @@ Milestone 5 (Debts) is complete: validated creation, metadata edits, original-am
 Milestone 6 (Payments) is complete: company payment methods, oldest-first allocation suggestions, idempotent recording, yearly receipt numbering, atomic balances and events, whole-payment reversal, and the payment history, form, and profile screens are covered by 70 Rust tests and 44 frontend tests.
 
 Milestone 7 (Receipts) is implemented: atomic receipt snapshots, a versioned company logo and profile, A4 and dynamically sized 80mm PDFs from one document model, COPY and REVERSED marking, print history, and payment-screen receipt links are covered by 93 Rust tests and 65 frontend tests. Real-printer sign-off for A4 and 80mm remains a manual user step; 58mm is deferred.
+
+Milestone 8 (Import) is implemented: CSV/XLSX/XLS inspection, explicit mapping for opening balances and known history, full-file validation with downloadable error reports, SHA-256 and row-hash duplicate blocking, explicit customer matching and warning acknowledgement, single-transaction commits, batch history, and no-receipt imported payments are covered by 130 Rust tests and 82 frontend tests across 12 files. The canonical fixture imports exactly $4,227.
 
 ## [0.1.0] - TBD
 

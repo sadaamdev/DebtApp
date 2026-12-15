@@ -62,6 +62,10 @@ Adds `company_logos`, `receipt_snapshots`, `receipt_snapshot_allocations`, and `
 
 Best-effort backfill: one snapshot per existing `source_type = 'new'` payment using the current company settings, customer name/phone, and administrator display name. Backfilled snapshots have `total_balance_after_cents = NULL` and `backfilled = 1`; allocations copy each payment allocation with the current debt description/date and a 0-based sequence. Pre-M7 values were never frozen, so backfilled receipts show a legacy warning and refuse printing until the company name is set. No `company_logos` rows can exist before this migration, so `company_logo_id` is `NULL` for all backfilled rows. Covered by `src-tauri/tests/migrations.rs` with a v3 schema containing a new payment, its allocation, and company settings.
 
+### Milestone 8 (no migration)
+
+Import uses the `import_batches` and `imported_rows` tables created by `0001_initial.sql`, together with the existing customer, guarantor, debt, payment, event, and audit tables. No migration is added, so the next migration number remains `0005`. M8 batch and row population is transactional and covered by `src-tauri/tests/imports.rs`.
+
 ## 5. Startup Sequence
 
 1. Open the SQLite pool with the configured pragmas (`WAL`, `foreign_keys = ON`, `busy_timeout`, `synchronous = FULL`).

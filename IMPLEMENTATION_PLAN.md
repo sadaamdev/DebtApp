@@ -157,6 +157,8 @@ Risks: printer driver variance; font and measurement differences between screen 
 
 Goal: safe historical onboarding.
 
+Status: implemented 2026-12-15. Automated evidence covers 29 import integration tests: canonical $4,227 totals with null blanks and separate same-name customers, file and renamed-file re-import blocking, normalized row-hash blocking, preview fingerprint conflicts, acknowledgement-required warnings, exact-phone suggestions and explicit resolution of ambiguous phone matches, archived-customer rejection and earlier-row customer linking, Method B debt-key grouping, debt-only anchor rows, and payment ordering, over-allocation rejection, Excel blank-row and date handling, CSV/XLSX inspection, error reports, history, and imported-payment receipt/collection exclusion. All eight gates pass; 130 Rust tests and 82 frontend tests across 12 files are green.
+
 Deliverables:
 
 - CSV and Excel parsing; explicit column mapping; Method A opening balances and Method B known history.
