@@ -44,11 +44,7 @@ pub fn clean_contact(input: ContactInput) -> AppResult<CleanContact> {
         )));
     }
 
-    let phone = clean_optional(input.phone, MAX_PHONE_LENGTH, "phone number")?;
-    let phone_normalized = match phone.as_deref() {
-        Some(value) => Some(validate_phone(value)?),
-        None => None,
-    };
+    let (phone, phone_normalized) = clean_phone(input.phone)?;
 
     let address = clean_optional(input.address, MAX_ADDRESS_LENGTH, "address")?;
     let notes = clean_optional(input.notes, MAX_NOTES_LENGTH, "notes")?;
@@ -60,6 +56,15 @@ pub fn clean_contact(input: ContactInput) -> AppResult<CleanContact> {
         address,
         notes,
     })
+}
+
+pub fn clean_phone(value: Option<String>) -> AppResult<(Option<String>, Option<String>)> {
+    let phone = clean_optional(value, MAX_PHONE_LENGTH, "phone number")?;
+    let phone_normalized = match phone.as_deref() {
+        Some(value) => Some(validate_phone(value)?),
+        None => None,
+    };
+    Ok((phone, phone_normalized))
 }
 
 pub fn phone_digits(value: &str) -> String {

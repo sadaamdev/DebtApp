@@ -560,12 +560,8 @@ pub(crate) async fn prepare(db: &Database, request: &PreviewRequest) -> AppResul
             .filter(|record| record.customer_match.suggested_customer_id.is_some())
             .count() as i64,
     };
-    let ambiguous = matches
-        .iter()
-        .any(|customer_match| customer_match.ambiguous);
     let preview_fingerprint = fingerprint(&parsed.file.sha256, request);
-    let can_commit =
-        errors.is_empty() && existing_file.is_none() && !ambiguous && duplicate_hashes.is_empty();
+    let can_commit = errors.is_empty() && existing_file.is_none() && duplicate_hashes.is_empty();
 
     let preview = ImportPreview {
         file: parsed.file.clone(),

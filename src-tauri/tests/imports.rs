@@ -598,6 +598,211 @@ async fn exact_phone_suggests_an_existing_customer() {
 }
 
 #[tokio::test]
+async fn ambiguous_phone_match_can_commit_with_an_explicit_choice() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    use app_lib::services::contacts::ContactInput;
+    let first = app_lib::services::customers::create(
+        &database,
+        &state,
+        ContactInput {
+            name: "Ambiguous One".to_string(),
+            phone: Some("610000001".to_string()),
+            address: None,
+            notes: None,
+        },
+    )
+    .await
+    .expect("create first customer");
+    app_lib::services::customers::create(
+        &database,
+        &state,
+        ContactInput {
+            name: "Ambiguous Two".to_string(),
+            phone: Some("610000001".to_string()),
+            address: None,
+            notes: None,
+        },
+    )
+    .await
+    .expect("create second customer");
+    let (request, preview) = canonical_preview(&database, &state).await;
+
+    let ambiguous = &preview.records[1].customer_match;
+    assert!(ambiguous.ambiguous);
+    assert!(ambiguous.suggested_customer_id.is_none());
+    assert!(preview.can_commit);
+
+    let choices = vec![
+        CustomerChoice {
+            row_number: 2,
+            customer_id: None,
+            link_to_row: None,
+        },
+        CustomerChoice {
+            row_number: 3,
+            customer_id: Some(first.id.clone()),
+            link_to_row: None,
+        },
+        CustomerChoice {
+            row_number: 4,
+            customer_id: None,
+            link_to_row: None,
+        },
+    ];
+    let detail = imports::commit(
+        &database,
+        &state,
+        &commit_request(
+            &preview,
+            &request,
+            choices,
+            preview
+                .warnings
+                .iter()
+                .map(|warning| warning.key.clone())
+                .collect(),
+        ),
+    )
+    .await
+    .expect("commit with explicit choice");
+
+    let row = detail
+        .rows
+        .iter()
+        .find(|row| row.row_number == 3)
+        .expect("row 3");
+    assert_eq!(row.customer_id.as_deref(), Some(first.id.as_str()));
+}
+
+#[tokio::test]
+async fn archived_customer_cannot_be_linked() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    use app_lib::services::contacts::ContactInput;
+    let customer = app_lib::services::customers::create(
+        &database,
+        &state,
+        ContactInput {
+            name: "Archived Person".to_string(),
+            phone: Some("610000001".to_string()),
+            address: None,
+            notes: None,
+        },
+    )
+    .await
+    .expect("create customer");
+    app_lib::services::customers::archive(&database, &state, &customer.id)
+        .await
+        .expect("archive customer");
+    let (request, preview) = canonical_preview(&database, &state).await;
+    assert!(preview.errors.is_empty());
+    assert!(preview.can_commit);
+
+    let choices = vec![CustomerChoice {
+        row_number: 3,
+        customer_id: Some(customer.id.clone()),
+        link_to_row: None,
+    }];
+    let error = imports::commit(
+        &database,
+        &state,
+        &commit_request(&preview, &request, choices, Vec::new()),
+    )
+    .await
+    .expect_err("archived customer link");
+    assert!(matches!(error, AppError::Validation(_)));
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM import_batches").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn customer_choice_can_link_to_an_earlier_row() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let (request, preview) = canonical_preview(&database, &state).await;
+
+    let choices = vec![
+        CustomerChoice {
+            row_number: 2,
+            customer_id: None,
+            link_to_row: None,
+        },
+        CustomerChoice {
+            row_number: 3,
+            customer_id: None,
+            link_to_row: None,
+        },
+        CustomerChoice {
+            row_number: 4,
+            customer_id: None,
+            link_to_row: Some(3),
+        },
+    ];
+    let detail = imports::commit(
+        &database,
+        &state,
+        &commit_request(
+            &preview,
+            &request,
+            choices,
+            preview
+                .warnings
+                .iter()
+                .map(|warning| warning.key.clone())
+                .collect(),
+        ),
+    )
+    .await
+    .expect("commit with row link");
+
+    let row_three = detail
+        .rows
+        .iter()
+        .find(|row| row.row_number == 3)
+        .expect("row 3");
+    let row_four = detail
+        .rows
+        .iter()
+        .find(|row| row.row_number == 4)
+        .expect("row 4");
+    assert_eq!(row_three.customer_id, row_four.customer_id);
+    assert_eq!(detail.batch.summary.customers_created, 2);
+    assert_eq!(detail.batch.summary.customers_linked, 1);
+}
+
+#[tokio::test]
+async fn customer_choice_cannot_link_to_a_later_row() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let (request, preview) = canonical_preview(&database, &state).await;
+
+    let choices = vec![CustomerChoice {
+        row_number: 3,
+        customer_id: None,
+        link_to_row: Some(4),
+    }];
+    let error = imports::commit(
+        &database,
+        &state,
+        &commit_request(&preview, &request, choices, Vec::new()),
+    )
+    .await
+    .expect_err("later row link");
+    assert!(matches!(error, AppError::Validation(_)));
+    assert_eq!(
+        count(&database, "SELECT COUNT(*) FROM import_batches").await,
+        0
+    );
+}
+
+#[tokio::test]
 async fn known_history_groups_rows_and_orders_payments() {
     let (temp_dir, database) = test_database().await;
     let state = security_state();
@@ -672,6 +877,48 @@ async fn known_history_groups_rows_and_orders_payments() {
         .await,
         2
     );
+}
+
+#[tokio::test]
+async fn known_history_allows_a_debt_only_anchor_row() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "history-anchor.csv",
+        "Customer,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod\n\
+         Test Anchor,1000,2024-01-01,D1,,,\n\
+         Test Anchor,1000,2024-01-01,D1,2024-02-01,200,cash\n",
+    );
+    let request = method_b_request(path);
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview history");
+    assert!(preview.errors.is_empty(), "{:?}", preview.errors);
+    assert_eq!(preview.records.len(), 1);
+    assert_eq!(preview.records[0].payments.len(), 1);
+    assert_eq!(preview.totals.payment_cents, 20_000);
+    assert_eq!(preview.totals.outstanding_cents, 80_000);
+
+    let detail = imports::commit(
+        &database,
+        &state,
+        &commit_request(
+            &preview,
+            &request,
+            Vec::new(),
+            preview
+                .warnings
+                .iter()
+                .map(|warning| warning.key.clone())
+                .collect(),
+        ),
+    )
+    .await
+    .expect("commit history");
+    assert_eq!(detail.batch.summary.payments_created, 1);
 }
 
 #[tokio::test]

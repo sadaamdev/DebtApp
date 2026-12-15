@@ -691,8 +691,9 @@ fn build_keyed_group(
     let phone = phone.map(|(stored, _)| stored);
 
     let mut payments = Vec::new();
-    if let Some(payment) =
-        extract_payment(group[0], request, debt_date.as_deref(), today, &mut errors)
+    if has_payment_fields(group[0], request)
+        && let Some(payment) =
+            extract_payment(group[0], request, debt_date.as_deref(), today, &mut errors)
     {
         payments.push(payment);
     }
@@ -1305,29 +1306,14 @@ fn clean_phone_cell(
     errors: &mut Vec<RowIssue>,
 ) -> Option<(String, String)> {
     let value = cell_text(row, mapping)?;
-    let allowed = value.chars().all(|character| {
-        character.is_ascii_digit() || matches!(character, ' ' | '+' | '-' | '(' | ')' | '.')
-    });
-    if !allowed {
-        errors.push(issue(
-            row,
-            Some("phone"),
-            "invalid_phone",
-            "The phone number contains unsupported characters.",
-        ));
-        return None;
+    match contacts::clean_phone(Some(value)) {
+        Ok((Some(stored), Some(normalized))) => Some((stored, normalized)),
+        Ok(_) => None,
+        Err(error) => {
+            errors.push(error_issue(row, "phone", error));
+            None
+        }
     }
-    let digits = contacts::phone_digits(&value);
-    if !(7..=15).contains(&digits.len()) {
-        errors.push(issue(
-            row,
-            Some("phone"),
-            "invalid_phone",
-            "The phone number must contain between 7 and 15 digits.",
-        ));
-        return None;
-    }
-    Some((value, digits))
 }
 
 fn clean_optional_cell(
