@@ -695,6 +695,172 @@ async fn known_history_over_allocation_blocks_the_file() {
 }
 
 #[tokio::test]
+async fn excel_blank_rows_before_the_last_data_row_are_not_discarded() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = temp_dir.path().join("blank-row.xlsx");
+
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Debts").expect("name sheet");
+    sheet.write_string(0, 0, "Customer").expect("header");
+    sheet.write_string(0, 1, "Amount").expect("header");
+    sheet.write_string(1, 0, "Test A").expect("row");
+    sheet.write_number(1, 1, 10.0).expect("amount");
+    sheet.write_string(3, 0, "Test B").expect("row");
+    sheet.write_number(3, 1, 20.0).expect("amount");
+    workbook.save(&path).expect("save workbook");
+
+    let request = method_a_amount_request(path.to_string_lossy().into_owned());
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.code == "empty_row" && error.row_number == 3),
+        "{:?}",
+        preview.errors
+    );
+}
+
+#[tokio::test]
+async fn method_a_duplicate_rows_in_one_file_are_blocked() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "duplicate.csv",
+        "Customer,Amount\nTest Duplicate,100\nTest Duplicate,100\n",
+    );
+
+    let preview = imports::preview(&database, &state, &method_a_amount_request(path))
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.code == "duplicate_row_in_file"),
+        "{:?}",
+        preview.errors
+    );
+}
+
+#[tokio::test]
+async fn known_history_single_row_over_allocation_blocks_the_file() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "single-over.csv",
+        "Customer,Original,DebtDate,PaymentDate,PaymentAmount,PaymentMethod\n\
+         Test Single Over,100,2024-01-01,2024-02-01,200,cash\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            original_amount: Some(1),
+            debt_date: Some(2),
+            payment_date: Some(3),
+            payment_amount: Some(4),
+            payment_method: Some(5),
+            ..ColumnMapping::default()
+        },
+        ..method_b_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.code == "over_allocated"),
+        "{:?}",
+        preview.errors
+    );
+}
+
+#[tokio::test]
+async fn opening_date_column_uses_the_selected_date_format() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "opening-date.csv",
+        "Customer,Amount,OpeningDate\nTest DMY,100,31/01/2024\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            opening_amount: Some(1),
+            opening_date: Some(2),
+            ..ColumnMapping::default()
+        },
+        date_format: DateFormat::Dmy,
+        opening_balance_date: None,
+        ..method_a_amount_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(preview.errors.is_empty(), "{:?}", preview.errors);
+    assert_eq!(preview.records[0].debt_date, "2024-01-31");
+}
+
+#[tokio::test]
+async fn debt_key_rows_cannot_add_a_phone_missing_from_the_anchor() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let path = write_file(
+        &temp_dir,
+        "group-phone.csv",
+        "Customer,Phone,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod\n\
+         Test Group,,1000,2024-01-01,D1,,,\n\
+         Test Group,610000001,1000,2024-01-01,D1,2024-02-01,100,cash\n",
+    );
+    let request = PreviewRequest {
+        mapping: ColumnMapping {
+            name: Some(0),
+            phone: Some(1),
+            original_amount: Some(2),
+            debt_date: Some(3),
+            debt_key: Some(4),
+            payment_date: Some(5),
+            payment_amount: Some(6),
+            payment_method: Some(7),
+            ..ColumnMapping::default()
+        },
+        ..method_b_request(path)
+    };
+
+    let preview = imports::preview(&database, &state, &request)
+        .await
+        .expect("preview");
+    assert!(!preview.can_commit);
+    assert!(
+        preview
+            .errors
+            .iter()
+            .any(|error| error.code == "conflicting_debt_field"),
+        "{:?}",
+        preview.errors
+    );
+}
+
+#[tokio::test]
 async fn imported_payments_create_no_receipts_and_are_not_collected_today() {
     let (temp_dir, database) = test_database().await;
     let state = security_state();

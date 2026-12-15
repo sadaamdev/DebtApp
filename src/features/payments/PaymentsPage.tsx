@@ -163,12 +163,16 @@ function PaymentRow({ payment }: { payment: Payment }) {
       </td>
       <td className="px-4 py-3 text-right">
         <div className="flex justify-end gap-3">
-          <Link
-            to={`/payments/${payment.id}/receipt`}
-            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-          >
-            Receipt
-          </Link>
+          {payment.sourceType === "imported" ? (
+            <span className="text-xs text-muted-foreground">No receipt</span>
+          ) : (
+            <Link
+              to={`/payments/${payment.id}/receipt`}
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Receipt
+            </Link>
+          )}
           <Link
             to={`/payments/${payment.id}`}
             className="text-sm font-medium text-primary underline-offset-4 hover:underline"

@@ -549,6 +549,9 @@ fn build_opening_balances(
         });
     }
 
+    let mut seen_hashes: HashMap<String, u32> = HashMap::new();
+    check_duplicate_hashes(&records, &mut errors, &mut seen_hashes);
+
     Ok(BuildResult { records, errors })
 }
 
@@ -598,7 +601,17 @@ fn build_known_history(
     }
 
     let mut seen_hashes: HashMap<String, u32> = HashMap::new();
-    for record in &records {
+    check_duplicate_hashes(&records, &mut errors, &mut seen_hashes);
+
+    Ok(BuildResult { records, errors })
+}
+
+fn check_duplicate_hashes(
+    records: &[RecordDraft],
+    errors: &mut Vec<RowIssue>,
+    seen_hashes: &mut HashMap<String, u32>,
+) {
+    for record in records {
         for row in &record.rows {
             if let Some(first) = seen_hashes.insert(row.row_hash.clone(), row.row_number) {
                 errors.push(RowIssue {
@@ -614,8 +627,6 @@ fn build_known_history(
             }
         }
     }
-
-    Ok(BuildResult { records, errors })
 }
 
 fn build_keyed_group(
@@ -704,23 +715,15 @@ fn build_keyed_group(
                 Err(error) => errors.push(error_issue(row, "name", error)),
             }
         }
-        if let Some(value) = cell_text(row, mapping.phone)
-            && !value.is_empty()
-        {
-            match contacts::phone_digits(&value) {
-                digits if digits.is_empty() => {}
-                digits => {
-                    if let Some(anchor_phone) = &normalized_phone
-                        && &digits != anchor_phone
-                    {
-                        errors.push(issue(
-                            row,
-                            Some("phone"),
-                            "conflicting_debt_field",
-                            "This row's phone does not match the first row of its debt key.",
-                        ));
-                    }
-                }
+        if let Some(value) = cell_text(row, mapping.phone) {
+            let digits = contacts::phone_digits(&value);
+            if !digits.is_empty() && normalized_phone.as_deref() != Some(digits.as_str()) {
+                errors.push(issue(
+                    row,
+                    Some("phone"),
+                    "conflicting_debt_field",
+                    "This row's phone does not match the first row of its debt key.",
+                ));
             }
         }
         if let Some(value) = cell_text(row, mapping.guarantor)
@@ -982,6 +985,18 @@ fn build_single_history_row(
         payment_index: None,
     }];
     if let Some(payment) = payments.first_mut() {
+        if payment.amount_cents > original {
+            return Err(vec![RowIssue {
+                row_number: payment.row_number,
+                field: Some("paymentAmount".to_string()),
+                code: "over_allocated".to_string(),
+                message: format!(
+                    "The payment is more than the remaining balance of {}.",
+                    format_cents(original)
+                ),
+                raw_row: String::new(),
+            }]);
+        }
         payment.balance_before = original;
         payment.balance_after = original - payment.amount_cents;
         row_drafts[0].row_hash = hash_row(
@@ -1135,7 +1150,7 @@ fn opening_date(
         && let Some(cell) = row.cells.get(index)
         && !cell.is_blank()
     {
-        return cell_date_of(row, cell, "openingDate", DateFormat::Iso, today, errors);
+        return cell_date_of(row, cell, "openingDate", request.date_format, today, errors);
     }
     request.opening_balance_date.as_deref().and_then(|value| {
         match parse_date(value, DateFormat::Iso, today) {

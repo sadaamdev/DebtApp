@@ -83,12 +83,15 @@ export function PaymentProfilePage() {
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">
-            {payment.receiptNumber ?? "Payment"}
+            {payment.receiptNumber ??
+              (payment.sourceType === "imported" ? "Imported payment" : "Payment")}
           </h1>
           <StatusBadge status={payment.status} />
-          <Button asChild variant="outline" size="sm">
-            <Link to={`/payments/${payment.id}/receipt`}>View receipt</Link>
-          </Button>
+          {payment.sourceType === "imported" ? null : (
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/payments/${payment.id}/receipt`}>View receipt</Link>
+            </Button>
+          )}
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
           <Link
@@ -99,6 +102,11 @@ export function PaymentProfilePage() {
           </Link>
           {payment.customerPhone ? ` · ${payment.customerPhone}` : ""}
         </p>
+        {payment.sourceType === "imported" ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            Imported payments do not have a receipt.
+          </p>
+        ) : null}
       </header>
 
       <section className="grid gap-3 sm:grid-cols-3">

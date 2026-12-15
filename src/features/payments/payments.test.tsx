@@ -366,6 +366,40 @@ describe("payments", () => {
     expect(invokeMock).toHaveBeenCalledWith("payment_get", { paymentId: "pay-1" });
   });
 
+  it("does not show a receipt link for an imported payment", async () => {
+    window.location.hash = "#/payments";
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "auth_status" || command === "auth_activity") {
+        return unlockedStatus;
+      }
+      if (command === "payments_list") {
+        return [payment({ sourceType: "imported", receiptNumber: null })];
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("Acme Trading")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Receipt" })).not.toBeInTheDocument();
+    expect(screen.getByText("No receipt")).toBeInTheDocument();
+  });
+
+  it("does not show a receipt link on an imported payment profile", async () => {
+    window.location.hash = "#/payments/pay-1";
+    mockProfileCommands(
+      profile({
+        payment: payment({ sourceType: "imported", receiptNumber: null }),
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByText("Imported payment")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View receipt" })).not.toBeInTheDocument();
+    expect(screen.getByText("Imported payments do not have a receipt.")).toBeInTheDocument();
+  });
+
   it("reverses a payment with a reason", async () => {
     const user = userEvent.setup();
     window.location.hash = "#/payments/pay-1";

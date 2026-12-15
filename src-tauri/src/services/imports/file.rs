@@ -280,13 +280,15 @@ fn read_excel(file: ImportFileInfo, path: &Path, requested: Option<&str>) -> App
 
     let mut rows = Vec::new();
     for (index, cells) in range_rows.iter().enumerate().skip(1) {
-        if cells.iter().all(Cell::is_blank) {
-            continue;
+        let row_number = start_row + index as u32 + 1;
+        if cells.len() > width && cells[width..].iter().any(|cell| !cell.is_blank()) {
+            return Err(AppError::Validation(format!(
+                "Excel row {row_number} has more columns than the header row."
+            )));
         }
-        rows.push(RawRow {
-            row_number: start_row + index as u32 + 1,
-            cells: cells.clone(),
-        });
+        let mut cells = cells.clone();
+        cells.resize(width, Cell::Empty);
+        rows.push(RawRow { row_number, cells });
     }
     if rows.is_empty() {
         return Err(AppError::Validation(
@@ -299,7 +301,9 @@ fn read_excel(file: ImportFileInfo, path: &Path, requested: Option<&str>) -> App
         )));
     }
 
-    let trailing_blank_rows = 0;
+    let trailing_blank_rows = rows.iter().rev().take_while(|row| row.is_blank()).count();
+    rows.truncate(rows.len() - trailing_blank_rows);
+
     Ok(ParsedFile {
         file: ImportFileInfo {
             sheet: Some(selected),
