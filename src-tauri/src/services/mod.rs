@@ -4,6 +4,7 @@ pub mod company;
 pub mod contacts;
 pub mod crypto;
 pub mod customers;
+pub mod dashboard;
 pub mod debts;
 pub mod dpapi;
 pub mod guarantors;

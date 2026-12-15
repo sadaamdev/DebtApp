@@ -72,6 +72,7 @@ pub fn run() {
             commands::company::company_update,
             commands::company::company_set_logo,
             commands::company::company_remove_logo,
+            commands::dashboard::dashboard_summary,
             commands::customers::customers_list,
             commands::customers::customer_get,
             commands::customers::customer_create,
