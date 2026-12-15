@@ -1,0 +1,4 @@
+Customer,Phone,Guarantor,Amount
+Test Customer A,,,752
+Test Customer B,610000001,Test Guarantor,1493
+Test Customer B,610000002,,1982

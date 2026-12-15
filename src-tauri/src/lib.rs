@@ -21,6 +21,7 @@ pub struct LogGuard(#[allow(dead_code)] Mutex<Option<WorkerGuard>>);
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let paths = AppPaths::resolve(app.handle())?;
 
@@ -99,6 +100,12 @@ pub fn run() {
             commands::payments::payment_reverse,
             commands::receipts::receipt_get,
             commands::receipts::receipt_print,
+            commands::imports::import_inspect,
+            commands::imports::import_preview,
+            commands::imports::import_commit,
+            commands::imports::import_list,
+            commands::imports::import_get,
+            commands::imports::import_save_error_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HALAAL Debt Manager");

@@ -123,6 +123,24 @@ pub struct PaymentAllocationInput {
     pub amount_cents: i64,
 }
 
+pub async fn collected_cents_on(
+    db: &Database,
+    state: &SecurityState,
+    business_date: &str,
+) -> AppResult<i64> {
+    auth::require_session(db, state).await?;
+    chrono::NaiveDate::parse_from_str(business_date, "%Y-%m-%d")
+        .map_err(|_| AppError::Validation("Enter a valid business date.".to_string()))?;
+    let total = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_cents), 0) FROM payments \
+         WHERE status = 'valid' AND source_type = 'new' AND payment_date = ?",
+    )
+    .bind(business_date)
+    .fetch_one(db.pool())
+    .await?;
+    Ok(total)
+}
+
 pub async fn list(
     db: &Database,
     state: &SecurityState,
