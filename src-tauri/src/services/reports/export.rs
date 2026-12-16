@@ -4,7 +4,7 @@ use rust_xlsxwriter::{Format, Workbook, XlsxError};
 
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
-use crate::services::auth::SecurityState;
+use crate::services::auth::{self, SecurityState};
 
 use super::{ReportData, ReportRequest, get, money_label};
 
@@ -173,8 +173,14 @@ pub async fn export_excel(
     Ok(report.rows.len())
 }
 
-pub fn save_pdf(path: &str, pdf_base64: &str) -> AppResult<String> {
+pub async fn save_pdf(
+    db: &Database,
+    state: &SecurityState,
+    path: &str,
+    pdf_base64: &str,
+) -> AppResult<String> {
     require_extension(path, "pdf", "Choose a .pdf file for the report.")?;
+    auth::require_session(db, state).await?;
     let bytes = crate::services::crypto::base64_decode(pdf_base64)
         .map_err(|_| AppError::Validation("The report PDF is invalid.".to_string()))?;
     if !bytes.starts_with(b"%PDF-") || bytes.len() > MAX_PDF_BYTES {

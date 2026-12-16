@@ -1061,19 +1061,40 @@ async fn exports_reject_wrong_extensions_and_locked_sessions() {
 
 #[tokio::test]
 async fn save_pdf_validates_magic_and_size() {
-    let temp_dir = tempfile::tempdir().expect("create temporary directory");
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
     let path = export_path(&temp_dir, "statement.pdf");
 
-    let saved = reports::save_pdf(&path, "JVBERi0xLjc=").expect("save pdf");
+    let saved = reports::save_pdf(&database, &state, &path, "JVBERi0xLjc=")
+        .await
+        .expect("save pdf");
     assert_eq!(saved, path);
     let bytes = std::fs::read(&path).expect("read pdf");
     assert!(bytes.starts_with(b"%PDF-"));
 
-    let error = reports::save_pdf(&path, "abc").expect_err("invalid base64");
+    let error = reports::save_pdf(&database, &state, &path, "abc")
+        .await
+        .expect_err("invalid base64");
     assert!(matches!(error, AppError::Validation(_)));
 
     let mut oversized = b"%PDF-".to_vec();
     oversized.resize(11 * 1024 * 1024, b'A');
-    let error = reports::save_pdf(&path, &base64_encode(&oversized)).expect_err("oversized pdf");
+    let error = reports::save_pdf(&database, &state, &path, &base64_encode(&oversized))
+        .await
+        .expect_err("oversized pdf");
     assert!(matches!(error, AppError::Validation(_)));
+
+    let (locked_dir, locked_database) = test_database().await;
+    let locked_state = security_state();
+    let locked_path = export_path(&locked_dir, "locked.pdf");
+    let error = reports::save_pdf(
+        &locked_database,
+        &locked_state,
+        &locked_path,
+        "JVBERi0xLjc=",
+    )
+    .await
+    .expect_err("locked session");
+    assert!(matches!(error, AppError::Unauthorized(_)));
 }

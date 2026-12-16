@@ -35,6 +35,11 @@ pub async fn report_export_excel(
 }
 
 #[tauri::command]
-pub fn report_save_pdf(path: String, pdf_base64: String) -> AppResult<String> {
-    reports::save_pdf(&path, &pdf_base64)
+pub async fn report_save_pdf(
+    db: State<'_, Database>,
+    security: State<'_, SecurityState>,
+    path: String,
+    pdf_base64: String,
+) -> AppResult<String> {
+    reports::save_pdf(db.inner(), security.inner(), &path, &pdf_base64).await
 }
