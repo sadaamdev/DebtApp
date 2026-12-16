@@ -160,6 +160,31 @@ fn commit_request(preview: &imports::ImportPreview, request: &PreviewRequest) ->
     }
 }
 
+fn method_b_mapping() -> ColumnMapping {
+    ColumnMapping {
+        name: Some(0),
+        original_amount: Some(1),
+        debt_date: Some(2),
+        debt_key: Some(3),
+        payment_date: Some(4),
+        payment_amount: Some(5),
+        payment_method: Some(6),
+        ..ColumnMapping::default()
+    }
+}
+
+fn method_b_request(path: String) -> PreviewRequest {
+    PreviewRequest {
+        path,
+        sheet: None,
+        method: ImportMethod::KnownHistory,
+        mapping: method_b_mapping(),
+        date_format: DateFormat::Iso,
+        opening_balance_date: None,
+        default_payment_method: None,
+    }
+}
+
 fn request(kind: ReportKind, from: Option<&str>, to: Option<&str>) -> ReportRequest {
     ReportRequest {
         kind,
@@ -392,4 +417,143 @@ fn money_label_formats_cents() {
     assert_eq!(reports::money_label(80_000), "$800.00");
     assert_eq!(reports::money_label(-3_050), "-$30.50");
     assert_eq!(reports::money_label(0), "$0.00");
+}
+
+async fn seed_collections_fixture(database: &Database, state: &SecurityState, temp_dir: &TempDir) {
+    let b = create_customer(database, state, "Test B").await;
+    let debt_b = debts::create(
+        database,
+        state,
+        debt_input(&b, 100_000, &crypto::business_date()),
+    )
+    .await
+    .expect("debt b");
+    payments::record(
+        database,
+        state,
+        payment_input(
+            "collections-b1",
+            &b,
+            &crypto::business_date(),
+            20_000,
+            "cash",
+            vec![(&debt_b.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+
+    let path = write_file(
+        temp_dir,
+        "history.csv",
+        "Customer,Original,DebtDate,DebtKey,PaymentDate,PaymentAmount,PaymentMethod\n\
+         Test History,1000,2024-01-01,D1,2024-01-15,1000,cash\n",
+    );
+    let import_request = method_b_request(path);
+    let preview = imports::preview(database, state, &import_request)
+        .await
+        .expect("preview history");
+    imports::commit(database, state, &commit_request(&preview, &import_request))
+        .await
+        .expect("commit history");
+}
+
+#[tokio::test]
+async fn collections_report_lists_payments_in_range_with_imports_on_original_dates() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_collections_fixture(&database, &state, &temp_dir).await;
+    let today = crypto::business_date();
+
+    let report = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::Collections, Some("2024-01-01"), Some(&today)),
+    )
+    .await
+    .expect("collections report");
+
+    assert_eq!(report.kind, ReportKind::Collections);
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec![
+            "payment_date",
+            "customer",
+            "method",
+            "reference",
+            "receipt",
+            "source",
+            "amount"
+        ]
+    );
+    assert_eq!(report.rows.len(), 2);
+    let imported = report
+        .rows
+        .iter()
+        .find(|row| row[column_index(&report, "source")].text == "Imported")
+        .expect("imported row");
+    assert_eq!(
+        imported[column_index(&report, "payment_date")].text,
+        "2024-01-15"
+    );
+    assert_eq!(imported[column_index(&report, "receipt")].text, "");
+    assert_eq!(
+        imported[column_index(&report, "amount")].money_cents,
+        Some(100_000)
+    );
+    assert_eq!(sum_money(&report, "amount"), 120_000);
+    assert_eq!(
+        report.totals[column_index(&report, "amount")],
+        Some(120_000)
+    );
+
+    let narrow = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::Collections, Some(&date_after(-1)), Some(&today)),
+    )
+    .await
+    .expect("narrow collections report");
+    assert_eq!(narrow.rows.len(), 1);
+    assert_eq!(
+        narrow.rows[0][column_index(&narrow, "amount")].money_cents,
+        Some(20_000)
+    );
+    assert_eq!(narrow.totals[column_index(&narrow, "amount")], Some(20_000));
+}
+
+#[tokio::test]
+async fn payment_methods_report_aggregates_by_method() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_collections_fixture(&database, &state, &temp_dir).await;
+    let today = crypto::business_date();
+
+    let report = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::PaymentMethods, Some("2024-01-01"), Some(&today)),
+    )
+    .await
+    .expect("payment methods report");
+
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec!["method", "payments", "amount"]
+    );
+    assert_eq!(report.rows.len(), 1);
+    assert_eq!(cell(&report, 0, "method").text, "Cash");
+    assert_eq!(cell(&report, 0, "payments").text, "2");
+    assert_eq!(cell(&report, 0, "amount").money_cents, Some(120_000));
+    assert_eq!(report.totals, vec![None, Some(2), Some(120_000)]);
 }

@@ -160,9 +160,89 @@ pub async fn get(
             };
             Ok(debt_report(report, rows, filters_from(request)))
         }
+        ReportKind::Collections => {
+            let rows = queries::collection_rows(db, from, to).await?;
+            Ok(collections_report(rows, filters_from(request)))
+        }
+        ReportKind::PaymentMethods => {
+            let rows = queries::method_rows(db, from, to).await?;
+            Ok(payment_methods_report(rows, filters_from(request)))
+        }
         _ => Err(AppError::Validation(
             "This report is not available yet.".to_string(),
         )),
+    }
+}
+
+fn collections_report(rows: Vec<queries::CollectionRow>, filters: ReportFilters) -> ReportData {
+    let columns = vec![
+        text_column("payment_date", "Date"),
+        text_column("customer", "Customer"),
+        text_column("method", "Method"),
+        text_column("reference", "Reference"),
+        text_column("receipt", "Receipt"),
+        text_column("source", "Source"),
+        money_column("amount", "Amount"),
+    ];
+    let rows = rows
+        .iter()
+        .map(|row| {
+            vec![
+                text_cell(row.payment_date.clone()),
+                linked_text_cell(row.customer_name.clone(), format!("#/payments/{}", row.id)),
+                text_cell(queries::method_label(&row.method)),
+                text_cell(row.reference.clone().unwrap_or_default()),
+                text_cell(row.receipt_number.clone().unwrap_or_default()),
+                text_cell(if row.source_type == "new" {
+                    String::new()
+                } else {
+                    "Imported".to_string()
+                }),
+                money_cell(row.amount_cents),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let totals = totals_for(&columns, &rows);
+    ReportData {
+        kind: ReportKind::Collections,
+        title: "Collections",
+        columns,
+        rows,
+        totals,
+        filters,
+        statement: None,
+    }
+}
+
+fn payment_methods_report(rows: Vec<queries::MethodRow>, filters: ReportFilters) -> ReportData {
+    let columns = vec![
+        text_column("method", "Method"),
+        text_column("payments", "Payments"),
+        money_column("amount", "Amount"),
+    ];
+    let rows = rows
+        .iter()
+        .map(|row| {
+            vec![
+                text_cell(queries::method_label(&row.method)),
+                text_cell(row.count.to_string()),
+                money_cell(row.amount_cents),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let total_count: i64 = rows
+        .iter()
+        .map(|row| row[1].text.parse::<i64>().unwrap_or(0))
+        .sum();
+    let total_amount: i64 = rows.iter().map(|row| row[2].money_cents.unwrap_or(0)).sum();
+    ReportData {
+        kind: ReportKind::PaymentMethods,
+        title: "Payment methods",
+        columns,
+        rows,
+        totals: vec![None, Some(total_count), Some(total_amount)],
+        filters,
+        statement: None,
     }
 }
 
