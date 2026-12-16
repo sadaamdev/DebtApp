@@ -1,4 +1,5 @@
 pub(crate) mod queries;
+mod statement;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -178,9 +179,7 @@ pub async fn get(
             let rows = queries::import_batch_rows(db).await?;
             Ok(import_batches_report(rows, filters_from(request)))
         }
-        _ => Err(AppError::Validation(
-            "This report is not available yet.".to_string(),
-        )),
+        ReportKind::Statement => statement::statement(db, request, from, to).await,
     }
 }
 

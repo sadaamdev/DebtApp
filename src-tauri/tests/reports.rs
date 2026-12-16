@@ -670,3 +670,199 @@ async fn import_batches_report_lists_the_canonical_batch() {
         Some(422_700)
     );
 }
+
+fn statement_request(
+    customer_id: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> ReportRequest {
+    ReportRequest {
+        kind: ReportKind::Statement,
+        from: from.map(str::to_string),
+        to: to.map(str::to_string),
+        customer_id: customer_id.map(str::to_string),
+    }
+}
+
+#[tokio::test]
+async fn statement_replays_full_history_with_running_balance() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let b = create_customer(&database, &state, "Test B").await;
+    let debt = debts::create(
+        &database,
+        &state,
+        debt_input(&b, 100_000, &crypto::business_date()),
+    )
+    .await
+    .expect("debt b");
+    payments::record(
+        &database,
+        &state,
+        payment_input(
+            "statement-b1",
+            &b,
+            &crypto::business_date(),
+            20_000,
+            "cash",
+            vec![(&debt.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+
+    let report = reports::get(&database, &state, &statement_request(Some(&b), None, None))
+        .await
+        .expect("statement");
+
+    assert_eq!(report.kind, ReportKind::Statement);
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec!["date", "event", "debt", "effect", "balance"]
+    );
+    assert_eq!(report.rows.len(), 2);
+    assert_eq!(cell(&report, 0, "event").text, "Debt recorded");
+    assert_eq!(cell(&report, 0, "effect").money_cents, Some(100_000));
+    assert_eq!(cell(&report, 0, "balance").money_cents, Some(100_000));
+    assert_eq!(cell(&report, 1, "event").text, "Payment received");
+    assert_eq!(cell(&report, 1, "effect").money_cents, Some(-20_000));
+    assert_eq!(cell(&report, 1, "balance").money_cents, Some(80_000));
+
+    let header = report.statement.expect("statement header");
+    assert_eq!(header.customer_name, "Test B");
+    assert_eq!(header.opening_cents, 0);
+    assert_eq!(header.closing_cents, 80_000);
+}
+
+#[tokio::test]
+async fn statement_replays_reversals_adjustments_and_cancellation() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let b = create_customer(&database, &state, "Test B").await;
+    let debt = debts::create(
+        &database,
+        &state,
+        debt_input(&b, 100_000, &crypto::business_date()),
+    )
+    .await
+    .expect("debt b");
+    let payment = payments::record(
+        &database,
+        &state,
+        payment_input(
+            "statement-b2",
+            &b,
+            &crypto::business_date(),
+            20_000,
+            "cash",
+            vec![(&debt.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+    payments::reverse(&database, &state, &payment.payment.id, "duplicate")
+        .await
+        .expect("reverse payment");
+    debts::increase(&database, &state, &debt.id, 10_000, "fee")
+        .await
+        .expect("increase debt");
+    debts::cancel(&database, &state, &debt.id, "mistake")
+        .await
+        .expect("cancel debt");
+
+    let report = reports::get(&database, &state, &statement_request(Some(&b), None, None))
+        .await
+        .expect("statement");
+
+    assert_eq!(report.rows.len(), 5);
+    let events = report
+        .rows
+        .iter()
+        .map(|row| row[column_index(&report, "event")].text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        vec![
+            "Debt recorded",
+            "Payment received",
+            "Payment reversed",
+            "Increase adjustment",
+            "Debt cancelled"
+        ]
+    );
+    assert_eq!(cell(&report, 1, "balance").money_cents, Some(80_000));
+    assert_eq!(cell(&report, 2, "balance").money_cents, Some(100_000));
+    assert_eq!(cell(&report, 3, "balance").money_cents, Some(110_000));
+    assert_eq!(cell(&report, 4, "balance").money_cents, Some(0));
+
+    let header = report.statement.expect("statement header");
+    assert_eq!(header.opening_cents, 0);
+    assert_eq!(header.closing_cents, 0);
+}
+
+#[tokio::test]
+async fn statement_range_sets_the_opening_balance() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let b = create_customer(&database, &state, "Test B").await;
+    let debt = debts::create(&database, &state, debt_input(&b, 100_000, &date_after(-2)))
+        .await
+        .expect("debt b");
+    payments::record(
+        &database,
+        &state,
+        payment_input(
+            "statement-b3",
+            &b,
+            &date_after(-1),
+            20_000,
+            "cash",
+            vec![(&debt.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+
+    let full = reports::get(&database, &state, &statement_request(Some(&b), None, None))
+        .await
+        .expect("full statement");
+    let last_running = full
+        .rows
+        .last()
+        .and_then(|row| row[column_index(&full, "balance")].money_cents)
+        .expect("last running balance");
+    assert_eq!(last_running, 80_000);
+
+    let today = crypto::business_date();
+    let ranged = reports::get(
+        &database,
+        &state,
+        &statement_request(Some(&b), Some(&today), None),
+    )
+    .await
+    .expect("ranged statement");
+    assert!(ranged.rows.is_empty());
+    let header = ranged.statement.expect("statement header");
+    assert_eq!(header.opening_cents, last_running);
+    assert_eq!(header.closing_cents, last_running);
+}
+
+#[tokio::test]
+async fn statement_requires_a_customer() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let error = reports::get(&database, &state, &statement_request(None, None, None))
+        .await
+        .expect_err("missing customer");
+
+    assert!(matches!(error, AppError::Validation(_)));
+}
