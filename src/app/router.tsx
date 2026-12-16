@@ -8,6 +8,7 @@ import { SetupPage } from "@/features/auth/SetupPage";
 import { CustomerFormPage } from "@/features/customers/CustomerFormPage";
 import { CustomerProfilePage } from "@/features/customers/CustomerProfilePage";
 import { CustomersPage } from "@/features/customers/CustomersPage";
+import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { DebtFormPage } from "@/features/debts/DebtFormPage";
 import { DebtProfilePage } from "@/features/debts/DebtProfilePage";
 import { DebtsPage } from "@/features/debts/DebtsPage";
@@ -36,7 +37,7 @@ export function AppRouter() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/recovery" element={<RecoveryPage />} />
           <Route element={<AppLayout />}>
-            <Route index element={<PagePlaceholder title="Dashboard" />} />
+            <Route index element={<DashboardPage />} />
             <Route path="/customers" element={<CustomersPage />} />
             <Route path="/customers/new" element={<CustomerFormPage />} />
             <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
