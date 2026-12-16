@@ -8,3 +8,4 @@ pub mod guarantors;
 pub mod imports;
 pub mod payments;
 pub mod receipts;
+pub mod reports;

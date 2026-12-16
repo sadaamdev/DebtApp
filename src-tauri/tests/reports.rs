@@ -1,0 +1,395 @@
+use std::path::{Path, PathBuf};
+
+use app_lib::db::Database;
+use app_lib::error::AppError;
+use app_lib::services::auth::{self, SecurityState};
+use app_lib::services::contacts::ContactInput;
+use app_lib::services::crypto;
+use app_lib::services::customers;
+use app_lib::services::debts::{self, DebtInput};
+use app_lib::services::imports::{
+    self, ColumnMapping, CommitRequest, DateFormat, ImportMethod, PreviewRequest,
+};
+use app_lib::services::payments;
+use app_lib::services::reports::{self, ReportCell, ReportData, ReportKind, ReportRequest};
+use tempfile::TempDir;
+
+const TEST_KEY: [u8; 32] = [31u8; 32];
+
+async fn test_database() -> (TempDir, Database) {
+    let temp_dir = tempfile::tempdir().expect("create temporary directory");
+    let path = temp_dir.path().join("test.db");
+    let database = Database::connect(&path)
+        .await
+        .expect("connect test database");
+    (temp_dir, database)
+}
+
+fn security_state() -> SecurityState {
+    SecurityState::new(TEST_KEY.to_vec())
+}
+
+async fn setup_admin(database: &Database, state: &SecurityState) {
+    auth::setup(
+        database,
+        state,
+        "correct-horse-battery".to_string(),
+        "Owner".to_string(),
+    )
+    .await
+    .expect("set up administrator");
+    sqlx::query(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES ('company.name', 'Test Company', ?) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(crypto::now_iso())
+    .execute(database.pool())
+    .await
+    .expect("seed company name");
+}
+
+fn fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("imports")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn write_file(directory: &TempDir, name: &str, contents: &str) -> String {
+    let path: PathBuf = directory.path().join(name);
+    std::fs::write(&path, contents).expect("write test file");
+    path.to_string_lossy().into_owned()
+}
+
+async fn create_customer(database: &Database, state: &SecurityState, name: &str) -> String {
+    customers::create(
+        database,
+        state,
+        ContactInput {
+            name: name.to_string(),
+            phone: None,
+            address: None,
+            notes: None,
+        },
+    )
+    .await
+    .expect("create customer")
+    .id
+}
+
+fn date_after(days: i64) -> String {
+    let today = chrono::NaiveDate::parse_from_str(&crypto::business_date(), "%Y-%m-%d")
+        .expect("parse business date");
+    (today + chrono::Duration::days(days))
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+fn debt_input(customer_id: &str, original_amount_cents: i64, debt_date: &str) -> DebtInput {
+    DebtInput {
+        customer_id: customer_id.to_string(),
+        description: Some("Tuition".to_string()),
+        original_amount_cents,
+        debt_date: debt_date.to_string(),
+        due_date: None,
+        notes: None,
+        guarantor_ids: Vec::new(),
+    }
+}
+
+fn payment_input(
+    request_id: &str,
+    customer_id: &str,
+    payment_date: &str,
+    amount_cents: i64,
+    method: &str,
+    allocations: Vec<(&str, i64)>,
+) -> payments::PaymentInput {
+    payments::PaymentInput {
+        request_id: request_id.to_string(),
+        customer_id: customer_id.to_string(),
+        payment_date: payment_date.to_string(),
+        amount_cents,
+        method: method.to_string(),
+        reference: None,
+        notes: None,
+        allocations: allocations
+            .into_iter()
+            .map(
+                |(debt_id, allocation_cents)| payments::PaymentAllocationInput {
+                    debt_id: debt_id.to_string(),
+                    amount_cents: allocation_cents,
+                },
+            )
+            .collect(),
+    }
+}
+
+fn method_a_request(path: String) -> PreviewRequest {
+    PreviewRequest {
+        path,
+        sheet: None,
+        method: ImportMethod::OpeningBalance,
+        mapping: ColumnMapping {
+            name: Some(0),
+            phone: Some(1),
+            guarantor: Some(2),
+            opening_amount: Some(3),
+            ..ColumnMapping::default()
+        },
+        date_format: DateFormat::Iso,
+        opening_balance_date: Some("2020-01-01".to_string()),
+        default_payment_method: None,
+    }
+}
+
+fn commit_request(preview: &imports::ImportPreview, request: &PreviewRequest) -> CommitRequest {
+    CommitRequest {
+        preview: request.clone(),
+        preview_sha256: preview.file.sha256.clone(),
+        preview_fingerprint: preview.preview_fingerprint.clone(),
+        customer_choices: Vec::new(),
+        acknowledged_warnings: preview
+            .warnings
+            .iter()
+            .map(|warning| warning.key.clone())
+            .collect(),
+    }
+}
+
+fn request(kind: ReportKind, from: Option<&str>, to: Option<&str>) -> ReportRequest {
+    ReportRequest {
+        kind,
+        from: from.map(str::to_string),
+        to: to.map(str::to_string),
+        customer_id: None,
+    }
+}
+
+fn column_index(report: &ReportData, key: &str) -> usize {
+    report
+        .columns
+        .iter()
+        .position(|column| column.key == key)
+        .unwrap_or_else(|| panic!("missing column {key}"))
+}
+
+fn cell<'a>(report: &'a ReportData, row: usize, key: &str) -> &'a ReportCell {
+    &report.rows[row][column_index(report, key)]
+}
+
+fn sum_money(report: &ReportData, key: &str) -> i64 {
+    let index = column_index(report, key);
+    report
+        .rows
+        .iter()
+        .map(|row| row[index].money_cents.expect("money cell"))
+        .sum()
+}
+
+/// A: unpaid debt dated two days ago. B: partial payment today.
+/// C: fully paid debt dated two days ago.
+async fn seed_reconciliation_fixture(
+    database: &Database,
+    state: &SecurityState,
+) -> (String, String, String) {
+    let a = create_customer(database, state, "Test A").await;
+    let b = create_customer(database, state, "Test B").await;
+    let c = create_customer(database, state, "Test C").await;
+
+    let debt_a = debts::create(database, state, debt_input(&a, 50_000, &date_after(-2)))
+        .await
+        .expect("debt a");
+
+    let debt_b = debts::create(
+        database,
+        state,
+        debt_input(&b, 100_000, &crypto::business_date()),
+    )
+    .await
+    .expect("debt b");
+    payments::record(
+        database,
+        state,
+        payment_input(
+            "reports-b1",
+            &b,
+            &crypto::business_date(),
+            20_000,
+            "cash",
+            vec![(&debt_b.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+
+    let debt_c = debts::create(database, state, debt_input(&c, 30_000, &date_after(-2)))
+        .await
+        .expect("debt c");
+    payments::record(
+        database,
+        state,
+        payment_input(
+            "reports-c1",
+            &c,
+            &crypto::business_date(),
+            30_000,
+            "cash",
+            vec![(&debt_c.id, 30_000)],
+        ),
+    )
+    .await
+    .expect("payment c");
+
+    (debt_a.id, debt_b.id, debt_c.id)
+}
+
+#[tokio::test]
+async fn outstanding_report_reconciles_with_a_date_range() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_reconciliation_fixture(&database, &state).await;
+
+    let report = reports::get(
+        &database,
+        &state,
+        &request(
+            ReportKind::Outstanding,
+            Some(&date_after(-2)),
+            Some(&date_after(-2)),
+        ),
+    )
+    .await
+    .expect("outstanding report");
+
+    assert_eq!(report.kind, ReportKind::Outstanding);
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec![
+            "customer",
+            "debt_date",
+            "due_date",
+            "description",
+            "charged",
+            "paid",
+            "outstanding",
+            "status"
+        ]
+    );
+    assert_eq!(report.rows.len(), 2);
+    assert!(report.rows.iter().any(|row| row[0].text == "Test A"));
+    assert!(report.rows.iter().any(|row| row[0].text == "Test C"));
+    assert_eq!(sum_money(&report, "charged"), 80_000);
+    assert_eq!(sum_money(&report, "paid"), 30_000);
+    assert_eq!(sum_money(&report, "outstanding"), 50_000);
+    for (index, column) in report.columns.iter().enumerate() {
+        if column.money {
+            assert_eq!(
+                sum_money(&report, column.key),
+                report.totals[index].expect("money total"),
+                "column {}",
+                column.key
+            );
+        } else {
+            assert_eq!(report.totals[index], None);
+        }
+    }
+
+    let empty = reports::get(
+        &database,
+        &state,
+        &request(
+            ReportKind::Outstanding,
+            Some(&date_after(-1)),
+            Some(&date_after(-1)),
+        ),
+    )
+    .await
+    .expect("empty range");
+    assert!(empty.rows.is_empty());
+    for (index, column) in empty.columns.iter().enumerate() {
+        if column.money {
+            assert_eq!(empty.totals[index], Some(0));
+        } else {
+            assert_eq!(empty.totals[index], None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_and_paid_reports_split_the_ledger() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_reconciliation_fixture(&database, &state).await;
+
+    let partial = reports::get(&database, &state, &request(ReportKind::Partial, None, None))
+        .await
+        .expect("partial report");
+    assert_eq!(partial.rows.len(), 1);
+    assert_eq!(cell(&partial, 0, "customer").text, "Test B");
+    assert_eq!(cell(&partial, 0, "charged").money_cents, Some(100_000));
+    assert_eq!(cell(&partial, 0, "paid").money_cents, Some(20_000));
+    assert_eq!(cell(&partial, 0, "outstanding").money_cents, Some(80_000));
+
+    let paid = reports::get(&database, &state, &request(ReportKind::Paid, None, None))
+        .await
+        .expect("paid report");
+    assert_eq!(paid.rows.len(), 1);
+    assert_eq!(cell(&paid, 0, "customer").text, "Test C");
+    assert_eq!(cell(&paid, 0, "outstanding").money_cents, Some(0));
+    assert_eq!(sum_money(&paid, "outstanding"), 0);
+}
+
+#[tokio::test]
+async fn report_rejects_an_inverted_range() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+
+    let error = reports::get(
+        &database,
+        &state,
+        &request(
+            ReportKind::Outstanding,
+            Some(&date_after(1)),
+            Some(&crypto::business_date()),
+        ),
+    )
+    .await
+    .expect_err("inverted range");
+
+    assert!(matches!(error, AppError::Validation(_)));
+}
+
+#[tokio::test]
+async fn report_requires_an_unlocked_session() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+
+    let error = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::Outstanding, None, None),
+    )
+    .await
+    .expect_err("locked");
+
+    assert!(matches!(error, AppError::Unauthorized(_)));
+}
+
+#[test]
+fn money_label_formats_cents() {
+    assert_eq!(reports::money_label(123_456), "$1,234.56");
+    assert_eq!(reports::money_label(80_000), "$800.00");
+    assert_eq!(reports::money_label(-3_050), "-$30.50");
+    assert_eq!(reports::money_label(0), "$0.00");
+}
