@@ -20,13 +20,11 @@ import { PaymentFormPage } from "@/features/payments/PaymentFormPage";
 import { PaymentProfilePage } from "@/features/payments/PaymentProfilePage";
 import { PaymentsPage } from "@/features/payments/PaymentsPage";
 import { ReceiptPage } from "@/features/receipts/ReceiptPage";
+import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
 
-const placeholderRoutes = [
-  { path: "/reports", title: "Reports" },
-  { path: "/backup", title: "Backup" },
-];
+const placeholderRoutes = [{ path: "/backup", title: "Backup" }];
 
 export function AppRouter() {
   return (
@@ -55,6 +53,7 @@ export function AppRouter() {
             <Route path="/guarantors/:guarantorId" element={<GuarantorProfilePage />} />
             <Route path="/guarantors/:guarantorId/edit" element={<GuarantorFormPage />} />
             <Route path="/import" element={<ImportPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
             {placeholderRoutes.map((route) => (
               <Route
                 key={route.path}

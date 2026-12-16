@@ -100,9 +100,7 @@ describe("dashboard", () => {
     for (const label of ["Unpaid", "Partial", "Paid", "Overdue"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    expect(
-      invokeMock.mock.calls.some(([command]) => command === "dashboard_summary"),
-    ).toBe(true);
+    expect(invokeMock.mock.calls.some(([command]) => command === "dashboard_summary")).toBe(true);
   });
 
   it("shows recent payments with a no-receipt note for imported payments", async () => {
