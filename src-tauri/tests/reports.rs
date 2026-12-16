@@ -866,3 +866,214 @@ async fn statement_requires_a_customer() {
 
     assert!(matches!(error, AppError::Validation(_)));
 }
+
+fn export_path(temp_dir: &TempDir, name: &str) -> String {
+    temp_dir.path().join(name).to_string_lossy().into_owned()
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
+        let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
+        let value = (b0 << 16) | (b1 << 8) | b2;
+        output.push(ALPHABET[((value >> 18) & 0x3f) as usize] as char);
+        output.push(ALPHABET[((value >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            output.push(ALPHABET[((value >> 6) & 0x3f) as usize] as char);
+        } else {
+            output.push('=');
+        }
+        if chunk.len() > 2 {
+            output.push(ALPHABET[(value & 0x3f) as usize] as char);
+        } else {
+            output.push('=');
+        }
+    }
+    output
+}
+
+#[tokio::test]
+async fn csv_export_mirrors_the_report() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_reconciliation_fixture(&database, &state).await;
+    let path = export_path(&temp_dir, "outstanding.csv");
+
+    let exported = reports::export_csv(
+        &database,
+        &state,
+        &request(
+            ReportKind::Outstanding,
+            Some(&date_after(-2)),
+            Some(&date_after(-2)),
+        ),
+        &path,
+    )
+    .await
+    .expect("export csv");
+    assert_eq!(exported, 2);
+
+    let contents = std::fs::read_to_string(&path).expect("read csv");
+    let contents = contents.trim_start_matches('\u{feff}');
+    let lines = contents.lines().collect::<Vec<_>>();
+    assert_eq!(lines[0], "Outstanding balances");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Test A") && line.contains("$500.00")),
+        "{lines:?}"
+    );
+    let totals = lines
+        .iter()
+        .find(|line| line.starts_with("Totals"))
+        .expect("totals line");
+    assert!(totals.contains("$800.00"), "{totals}");
+    assert!(totals.contains("$300.00"), "{totals}");
+    assert!(totals.contains("$500.00"), "{totals}");
+}
+
+#[tokio::test]
+async fn excel_export_parses_back_to_the_same_rows() {
+    use calamine::{Data, Reader, open_workbook_auto};
+
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    seed_reconciliation_fixture(&database, &state).await;
+    let path = export_path(&temp_dir, "outstanding.xlsx");
+
+    let exported = reports::export_excel(
+        &database,
+        &state,
+        &request(ReportKind::Outstanding, None, None),
+        &path,
+    )
+    .await
+    .expect("export excel");
+    assert_eq!(exported, 3);
+
+    let mut workbook = open_workbook_auto(&path).expect("open workbook");
+    let range = workbook
+        .worksheet_range("Outstanding balances")
+        .expect("worksheet");
+    let rows = range.rows().collect::<Vec<_>>();
+    assert_eq!(
+        rows[2]
+            .iter()
+            .map(|cell| match cell {
+                Data::String(text) => text.as_str(),
+                _ => "",
+            })
+            .collect::<Vec<_>>(),
+        vec![
+            "Customer",
+            "Debt date",
+            "Due date",
+            "Description",
+            "Charged",
+            "Paid",
+            "Outstanding",
+            "Status"
+        ]
+    );
+    let row_b = rows[3..]
+        .iter()
+        .find(|row| matches!(&row[0], Data::String(text) if text == "Test B"))
+        .expect("Test B row");
+    let outstanding = match &row_b[6] {
+        Data::Float(value) => *value,
+        Data::Int(value) => *value as f64,
+        other => panic!("unexpected outstanding cell: {other:?}"),
+    };
+    assert!((outstanding - 800.0).abs() < 1e-9, "{outstanding}");
+}
+
+#[tokio::test]
+async fn csv_export_of_statement_appends_opening_and_closing() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let b = create_customer(&database, &state, "Test B").await;
+    let debt = debts::create(
+        &database,
+        &state,
+        debt_input(&b, 100_000, &crypto::business_date()),
+    )
+    .await
+    .expect("debt b");
+    payments::record(
+        &database,
+        &state,
+        payment_input(
+            "export-statement-b1",
+            &b,
+            &crypto::business_date(),
+            20_000,
+            "cash",
+            vec![(&debt.id, 20_000)],
+        ),
+    )
+    .await
+    .expect("payment b");
+    let path = export_path(&temp_dir, "statement.csv");
+
+    reports::export_csv(
+        &database,
+        &state,
+        &statement_request(Some(&b), None, None),
+        &path,
+    )
+    .await
+    .expect("export statement csv");
+
+    let contents = std::fs::read_to_string(&path).expect("read csv");
+    let contents = contents.trim_start_matches('\u{feff}');
+    let lines = contents.lines().collect::<Vec<_>>();
+    assert!(lines.contains(&"Opening,$0.00"), "{lines:?}");
+    assert!(lines.contains(&"Closing,$800.00"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn exports_reject_wrong_extensions_and_locked_sessions() {
+    let (temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let request = request(ReportKind::Outstanding, None, None);
+
+    let wrong = export_path(&temp_dir, "outstanding.txt");
+    let error = reports::export_csv(&database, &state, &request, &wrong)
+        .await
+        .expect_err("wrong extension");
+    assert!(matches!(error, AppError::Validation(_)));
+
+    let (locked_dir, locked_database) = test_database().await;
+    let locked_state = security_state();
+    let path = export_path(&locked_dir, "locked.csv");
+    let error = reports::export_csv(&locked_database, &locked_state, &request, &path)
+        .await
+        .expect_err("locked session");
+    assert!(matches!(error, AppError::Unauthorized(_)));
+}
+
+#[tokio::test]
+async fn save_pdf_validates_magic_and_size() {
+    let temp_dir = tempfile::tempdir().expect("create temporary directory");
+    let path = export_path(&temp_dir, "statement.pdf");
+
+    let saved = reports::save_pdf(&path, "JVBERi0xLjc=").expect("save pdf");
+    assert_eq!(saved, path);
+    let bytes = std::fs::read(&path).expect("read pdf");
+    assert!(bytes.starts_with(b"%PDF-"));
+
+    let error = reports::save_pdf(&path, "abc").expect_err("invalid base64");
+    assert!(matches!(error, AppError::Validation(_)));
+
+    let mut oversized = b"%PDF-".to_vec();
+    oversized.resize(11 * 1024 * 1024, b'A');
+    let error = reports::save_pdf(&path, &base64_encode(&oversized)).expect_err("oversized pdf");
+    assert!(matches!(error, AppError::Validation(_)));
+}

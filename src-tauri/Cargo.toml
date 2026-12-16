@@ -35,10 +35,10 @@ sha2 = "0.10"
 calamine = { version = "0.28", features = ["dates"] }
 csv = "1"
 tauri-plugin-dialog = "2"
+rust_xlsxwriter = { version = "0.79", features = ["chrono"] }
 
 [dev-dependencies]
 tempfile = "3"
-rust_xlsxwriter = { version = "0.79", features = ["chrono"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

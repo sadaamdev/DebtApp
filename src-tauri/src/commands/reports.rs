@@ -13,3 +13,28 @@ pub async fn report_get(
 ) -> AppResult<ReportData> {
     reports::get(db.inner(), security.inner(), &request).await
 }
+
+#[tauri::command]
+pub async fn report_export_csv(
+    db: State<'_, Database>,
+    security: State<'_, SecurityState>,
+    request: ReportRequest,
+    path: String,
+) -> AppResult<usize> {
+    reports::export_csv(db.inner(), security.inner(), &request, &path).await
+}
+
+#[tauri::command]
+pub async fn report_export_excel(
+    db: State<'_, Database>,
+    security: State<'_, SecurityState>,
+    request: ReportRequest,
+    path: String,
+) -> AppResult<usize> {
+    reports::export_excel(db.inner(), security.inner(), &request, &path).await
+}
+
+#[tauri::command]
+pub fn report_save_pdf(path: String, pdf_base64: String) -> AppResult<String> {
+    reports::save_pdf(&path, &pdf_base64)
+}
