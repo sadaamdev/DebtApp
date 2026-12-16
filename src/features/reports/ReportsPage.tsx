@@ -1,6 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { save } from "@tauri-apps/plugin-dialog";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,8 +12,8 @@ import {
   type ReportKind,
   type ReportRequest,
 } from "./api";
-import { renderReportPdf } from "./pdf";
 import { ReportView } from "./ReportView";
+import { useReportExports } from "./useReportExports";
 
 const kindOptions: Array<{ value: ReportKind; label: string }> = [
   { value: "outstanding", label: "Outstanding balances" },
@@ -39,7 +38,6 @@ export function ReportsPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [customerId, setCustomerId] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
 
   const request = useMemo<ReportRequest>(
     () => ({
@@ -63,65 +61,7 @@ export function ReportsPage() {
     enabled: kind !== "statement" || customerId !== "",
   });
 
-  const csvExport = useMutation({
-    mutationFn: async () => {
-      const report = reportQuery.data;
-      if (!report) {
-        return null;
-      }
-      const path = await save({
-        defaultPath: `${report.kind}.csv`,
-        filters: [{ name: "CSV", extensions: ["csv"] }],
-      });
-      if (!path) {
-        return null;
-      }
-      await reportsApi.exportCsv(request, path);
-      return path;
-    },
-    onSuccess: (path) => setNotice(path ? `The CSV export was saved to ${path}.` : null),
-  });
-
-  const excelExport = useMutation({
-    mutationFn: async () => {
-      const report = reportQuery.data;
-      if (!report) {
-        return null;
-      }
-      const path = await save({
-        defaultPath: `${report.kind}.xlsx`,
-        filters: [{ name: "Excel", extensions: ["xlsx"] }],
-      });
-      if (!path) {
-        return null;
-      }
-      await reportsApi.exportExcel(request, path);
-      return path;
-    },
-    onSuccess: (path) => setNotice(path ? `The Excel export was saved to ${path}.` : null),
-  });
-
-  const pdfExport = useMutation({
-    mutationFn: async () => {
-      const report = reportQuery.data;
-      if (!report) {
-        return null;
-      }
-      const path = await save({
-        defaultPath: `${report.kind}.pdf`,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (!path) {
-        return null;
-      }
-      return reportsApi.savePdf(path, renderReportPdf(report));
-    },
-    onSuccess: (path) => setNotice(path ? `The PDF was saved to ${path}.` : null),
-  });
-
-  const exporting = csvExport.isPending || excelExport.isPending || pdfExport.isPending;
-  const canExport = Boolean(reportQuery.data) && !exporting;
-  const exportError = csvExport.error ?? excelExport.error ?? pdfExport.error;
+  const exports = useReportExports(reportQuery.data, request);
 
   return (
     <div className="space-y-5">
@@ -142,7 +82,7 @@ export function ReportsPage() {
             className="flex h-10 w-52 rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
             value={kind}
             onChange={(event) => {
-              setNotice(null);
+              exports.clearNotice();
               setKind(event.target.value as ReportKind);
             }}
           >
@@ -206,38 +146,38 @@ export function ReportsPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={!canExport}
-            onClick={() => csvExport.mutate()}
+            disabled={!exports.canExport}
+            onClick={() => exports.csv.mutate()}
           >
             Export CSV
           </Button>
           <Button
             type="button"
             variant="outline"
-            disabled={!canExport}
-            onClick={() => excelExport.mutate()}
+            disabled={!exports.canExport}
+            onClick={() => exports.excel.mutate()}
           >
             Export Excel
           </Button>
           <Button
             type="button"
             variant="outline"
-            disabled={!canExport}
-            onClick={() => pdfExport.mutate()}
+            disabled={!exports.canExport}
+            onClick={() => exports.pdf.mutate()}
           >
             Export PDF
           </Button>
         </div>
       </div>
 
-      {notice ? (
+      {exports.notice ? (
         <p role="status" className="text-sm text-muted-foreground">
-          {notice}
+          {exports.notice}
         </p>
       ) : null}
-      {exportError ? (
+      {exports.error ? (
         <p role="alert" className="text-sm text-danger">
-          {errorMessage(exportError, "The report could not be exported.")}
+          {errorMessage(exports.error, "The report could not be exported.")}
         </p>
       ) : null}
 

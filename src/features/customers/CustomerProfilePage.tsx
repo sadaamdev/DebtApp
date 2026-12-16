@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, Banknote, Pencil, Plus, RotateCcw } from "lucide-react";
+import { Archive, ArrowLeft, Banknote, FileText, Pencil, Plus, RotateCcw } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
@@ -104,6 +104,12 @@ export function CustomerProfilePage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to={`/customers/${customer.id}/statement`}>
+              <FileText aria-hidden="true" />
+              Statement
+            </Link>
+          </Button>
           <Button asChild variant="outline">
             <Link to={`/customers/${customer.id}/edit`}>
               <Pencil aria-hidden="true" />

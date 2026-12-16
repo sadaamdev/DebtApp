@@ -20,6 +20,7 @@ import { PaymentFormPage } from "@/features/payments/PaymentFormPage";
 import { PaymentProfilePage } from "@/features/payments/PaymentProfilePage";
 import { PaymentsPage } from "@/features/payments/PaymentsPage";
 import { ReceiptPage } from "@/features/receipts/ReceiptPage";
+import { CustomerStatementPage } from "@/features/reports/CustomerStatementPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { PagePlaceholder } from "@/pages/PagePlaceholder";
@@ -39,6 +40,7 @@ export function AppRouter() {
             <Route path="/customers" element={<CustomersPage />} />
             <Route path="/customers/new" element={<CustomerFormPage />} />
             <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
+            <Route path="/customers/:customerId/statement" element={<CustomerStatementPage />} />
             <Route path="/customers/:customerId/edit" element={<CustomerFormPage />} />
             <Route path="/debts" element={<DebtsPage />} />
             <Route path="/debts/new" element={<DebtFormPage />} />
