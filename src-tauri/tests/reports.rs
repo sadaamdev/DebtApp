@@ -557,3 +557,116 @@ async fn payment_methods_report_aggregates_by_method() {
     assert_eq!(cell(&report, 0, "amount").money_cents, Some(120_000));
     assert_eq!(report.totals, vec![None, Some(2), Some(120_000)]);
 }
+
+#[tokio::test]
+async fn overdue_report_counts_days_past_due() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let a = create_customer(&database, &state, "Test A").await;
+    let mut input = debt_input(&a, 50_000, &date_after(-2));
+    input.due_date = Some(date_after(-1));
+    debts::create(&database, &state, input)
+        .await
+        .expect("overdue debt");
+
+    let report = reports::get(&database, &state, &request(ReportKind::Overdue, None, None))
+        .await
+        .expect("overdue report");
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec![
+            "customer",
+            "debt_date",
+            "due_date",
+            "days_overdue",
+            "outstanding"
+        ]
+    );
+    assert_eq!(report.rows.len(), 1);
+    assert_eq!(cell(&report, 0, "days_overdue").text, "1");
+    assert_eq!(cell(&report, 0, "outstanding").money_cents, Some(50_000));
+
+    let kept = reports::get(
+        &database,
+        &state,
+        &request(
+            ReportKind::Overdue,
+            Some(&date_after(-1)),
+            Some(&date_after(-1)),
+        ),
+    )
+    .await
+    .expect("kept range");
+    assert_eq!(kept.rows.len(), 1);
+
+    let dropped = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::Overdue, None, Some(&date_after(-2))),
+    )
+    .await
+    .expect("dropped range");
+    assert!(dropped.rows.is_empty());
+}
+
+#[tokio::test]
+async fn import_batches_report_lists_the_canonical_batch() {
+    let (_temp_dir, database) = test_database().await;
+    let state = security_state();
+    setup_admin(&database, &state).await;
+    let import_request = method_a_request(fixture("canonical-opening-balances.csv"));
+    let preview = imports::preview(&database, &state, &import_request)
+        .await
+        .expect("preview canonical file");
+    imports::commit(
+        &database,
+        &state,
+        &commit_request(&preview, &import_request),
+    )
+    .await
+    .expect("commit canonical file");
+
+    let report = reports::get(
+        &database,
+        &state,
+        &request(ReportKind::ImportBatches, None, None),
+    )
+    .await
+    .expect("import batches report");
+    assert_eq!(report.title, "Import batches (imported records)");
+    assert_eq!(
+        report
+            .columns
+            .iter()
+            .map(|column| column.key)
+            .collect::<Vec<_>>(),
+        vec![
+            "import_date",
+            "file",
+            "method",
+            "rows",
+            "original",
+            "payments",
+            "outstanding"
+        ]
+    );
+    assert_eq!(report.rows.len(), 1);
+    assert_eq!(cell(&report, 0, "rows").text, "3");
+    assert_eq!(cell(&report, 0, "method").text, "Opening balances");
+    assert_eq!(cell(&report, 0, "original").money_cents, Some(422_700));
+    assert_eq!(report.totals[column_index(&report, "rows")], Some(3));
+    assert_eq!(
+        report.totals[column_index(&report, "original")],
+        Some(422_700)
+    );
+    assert_eq!(report.totals[column_index(&report, "payments")], Some(0));
+    assert_eq!(
+        report.totals[column_index(&report, "outstanding")],
+        Some(422_700)
+    );
+}

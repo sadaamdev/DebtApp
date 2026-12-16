@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::services::auth::{self, SecurityState};
+use crate::services::crypto;
 
 use self::queries::{DebtReport, DebtRow};
 
@@ -168,6 +169,15 @@ pub async fn get(
             let rows = queries::method_rows(db, from, to).await?;
             Ok(payment_methods_report(rows, filters_from(request)))
         }
+        ReportKind::Overdue => {
+            let today = crypto::business_date();
+            let rows = queries::overdue_rows(db, &today, from, to).await?;
+            Ok(overdue_report(rows, &today, filters_from(request)))
+        }
+        ReportKind::ImportBatches => {
+            let rows = queries::import_batch_rows(db).await?;
+            Ok(import_batches_report(rows, filters_from(request)))
+        }
         _ => Err(AppError::Validation(
             "This report is not available yet.".to_string(),
         )),
@@ -241,6 +251,103 @@ fn payment_methods_report(rows: Vec<queries::MethodRow>, filters: ReportFilters)
         columns,
         rows,
         totals: vec![None, Some(total_count), Some(total_amount)],
+        filters,
+        statement: None,
+    }
+}
+
+fn overdue_report(rows: Vec<DebtRow>, today: &str, filters: ReportFilters) -> ReportData {
+    let columns = vec![
+        text_column("customer", "Customer"),
+        text_column("debt_date", "Debt date"),
+        text_column("due_date", "Due date"),
+        text_column("days_overdue", "Days overdue"),
+        money_column("outstanding", "Outstanding"),
+    ];
+    let rows = rows
+        .iter()
+        .map(|row| {
+            vec![
+                linked_text_cell(
+                    row.customer_name.clone(),
+                    format!("#/customers/{}", row.customer_id),
+                ),
+                text_cell(row.debt_date.clone()),
+                text_cell(row.due_date.clone().unwrap_or_default()),
+                text_cell(
+                    days_between(today, row.due_date.as_deref().unwrap_or_default()).to_string(),
+                ),
+                money_cell(row.outstanding_cents),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let totals = totals_for(&columns, &rows);
+    ReportData {
+        kind: ReportKind::Overdue,
+        title: "Overdue debts",
+        columns,
+        rows,
+        totals,
+        filters,
+        statement: None,
+    }
+}
+
+fn days_between(today: &str, due: &str) -> i64 {
+    match (
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(due, "%Y-%m-%d"),
+    ) {
+        (Ok(today), Ok(due)) => (today - due).num_days(),
+        _ => 0,
+    }
+}
+
+fn import_batches_report(rows: Vec<queries::ImportBatchRow>, filters: ReportFilters) -> ReportData {
+    let columns = vec![
+        text_column("import_date", "Import date"),
+        text_column("file", "File"),
+        text_column("method", "Method"),
+        text_column("rows", "Rows"),
+        money_column("original", "Original"),
+        money_column("payments", "Payments"),
+        money_column("outstanding", "Outstanding"),
+    ];
+    let rows = rows
+        .iter()
+        .map(|row| {
+            vec![
+                text_cell(row.import_date.clone()),
+                text_cell(row.file_name.clone()),
+                text_cell(queries::import_method_label(&row.method)),
+                text_cell(row.rows_imported.to_string()),
+                money_cell(row.original_cents),
+                money_cell(row.payment_cents),
+                money_cell(row.outstanding_cents),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let total_rows: i64 = rows
+        .iter()
+        .map(|row| row[3].text.parse::<i64>().unwrap_or(0))
+        .sum();
+    let total_original: i64 = rows.iter().map(|row| row[4].money_cents.unwrap_or(0)).sum();
+    let total_payments: i64 = rows.iter().map(|row| row[5].money_cents.unwrap_or(0)).sum();
+    let total_outstanding: i64 = rows.iter().map(|row| row[6].money_cents.unwrap_or(0)).sum();
+    ReportData {
+        kind: ReportKind::ImportBatches,
+        title: "Import batches (imported records)",
+        columns,
+        rows,
+        totals: vec![
+            None,
+            None,
+            None,
+            Some(total_rows),
+            Some(total_original),
+            Some(total_payments),
+            Some(total_outstanding),
+        ],
         filters,
         statement: None,
     }

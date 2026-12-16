@@ -186,6 +186,81 @@ pub(crate) fn method_label(method: &str) -> &'static str {
     }
 }
 
+pub(crate) struct ImportBatchRow {
+    pub import_date: String,
+    pub file_name: String,
+    pub method: String,
+    pub rows_imported: i64,
+    pub original_cents: i64,
+    pub payment_cents: i64,
+    pub outstanding_cents: i64,
+}
+
+pub(crate) async fn overdue_rows(
+    db: &Database,
+    today: &str,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+) -> AppResult<Vec<DebtRow>> {
+    let from_text = from.map(sql_date);
+    let to_text = to.map(sql_date);
+    let rows = sqlx::query(
+        "SELECT d.id AS id, d.customer_id AS customer_id, c.name AS customer_name, \
+         d.description AS description, d.debt_date AS debt_date, d.due_date AS due_date, \
+         d.original_amount_cents AS original_amount_cents, \
+         d.current_balance_cents AS current_balance_cents, d.status AS status, \
+         COALESCE((SELECT SUM(pa.amount_cents) FROM payment_allocations pa \
+             JOIN payments p ON p.id = pa.payment_id \
+             WHERE pa.debt_id = d.id AND p.status = 'valid'), 0) AS paid_cents \
+         FROM debts d JOIN customers c ON c.id = d.customer_id \
+         WHERE d.status = 'active' AND d.current_balance_cents > 0 \
+         AND d.due_date IS NOT NULL AND d.due_date < ? \
+         AND (? IS NULL OR d.due_date >= ?) AND (? IS NULL OR d.due_date <= ?) \
+         ORDER BY d.due_date, d.id",
+    )
+    .bind(today)
+    .bind(from_text.clone())
+    .bind(from_text)
+    .bind(to_text.clone())
+    .bind(to_text)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows.iter().map(map_debt_row).collect())
+}
+
+pub(crate) async fn import_batch_rows(db: &Database) -> AppResult<Vec<ImportBatchRow>> {
+    let rows = sqlx::query(
+        "SELECT import_date, file_name, method, rows_imported, summary_json \
+         FROM import_batches ORDER BY created_at DESC, id DESC",
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let summary: serde_json::Value =
+                serde_json::from_str(&row.get::<String, _>("summary_json")).unwrap_or_default();
+            ImportBatchRow {
+                import_date: row.get("import_date"),
+                file_name: row.get("file_name"),
+                method: row.get("method"),
+                rows_imported: row.get("rows_imported"),
+                original_cents: summary["originalCents"].as_i64().unwrap_or(0),
+                payment_cents: summary["paymentCents"].as_i64().unwrap_or(0),
+                outstanding_cents: summary["outstandingCents"].as_i64().unwrap_or(0),
+            }
+        })
+        .collect())
+}
+
+pub(crate) fn import_method_label(method: &str) -> &'static str {
+    match method {
+        "opening_balance" => "Opening balances",
+        "known_history" => "Known history",
+        _ => "Import",
+    }
+}
+
 pub(crate) fn sql_date(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
