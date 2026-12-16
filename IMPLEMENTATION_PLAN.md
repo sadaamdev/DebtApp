@@ -175,6 +175,8 @@ Risks: inconsistent source formats; users expecting silent corrections (prohibit
 
 Goal: trustworthy operational visibility.
 
+Status: implemented 2026-12-16. The backend dashboard summary and eight reports reconcile with the ledger fixtures: outstanding 130000 cents, collected today 50000 cents, new debt today 3 debts / 180000 cents, and canonical imported original 422700 cents. Imported records appear on their original dates in reports and are excluded only from the two dashboard "today" metrics; overdue uses the plain definition with no import toggle. Statements replay opening, adjustments, cancellations, imported payments, and reversals to a closing balance. CSV and Excel exports re-run the backend query and mirror totals; PDFs are rendered from the same payload and validated before saving. All eight gates pass; 157 Rust tests and 92 frontend tests across 15 files are green.
+
 Deliverables:
 
 - Dashboard metrics computed in Rust: total outstanding, collected today, new debt today (excludes imports), customer counts, unpaid, partially paid, paid, overdue, recent payments and activity.

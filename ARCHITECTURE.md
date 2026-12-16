@@ -99,7 +99,7 @@ Commands are named `<domain>.<action>`, for example:
 | `company` | `get`, `update`, `set_logo`, `remove_logo` |
 | `imports` | `inspect`, `preview`, `commit`, `list`, `get`, `save_error_report` |
 | `dashboard` | `summary` |
-| `reports` | `outstanding`, `collections`, `payment_methods`, `overdue`, `statement` |
+| `reports` | `get`, `export_csv`, `export_excel`, `save_pdf` |
 | `backup` | `create`, `restore`, `list`, `verify` |
 | `settings` | `get`, `update` |
 | `audit` | `list` |
@@ -144,6 +144,8 @@ The frontend uses one typed wrapper (`invokeCommand<TPayload, TResult>`) so comm
 | Status values | Lowercase enums, for example `active`, `paid`, `cancelled`, `valid`, `reversed` |
 
 The frontend formats cents and dates for display (`$1,234.56`, `08/12/2026`). Formatting never changes stored values.
+
+Reports return a complete `columns`/`rows`/`totals` payload without pagination because the screen and exports must mirror every row. Entity lists keep server-side pagination.
 
 ### 5.4 Error model
 
@@ -310,6 +312,21 @@ Guarantees:
 5. After commit, the Rust command opens the saved PDF with the existing opener plugin. If opening fails, the print remains recorded and the command returns `opened = false` with the saved path.
 6. Printing is not a financial event and creates no audit row. Reverse a payment to mark future renderings REVERSED; previously generated PDF files are not revoked.
 
+### 8.6 Dashboard summary
+
+1. `dashboard_summary` requires an unlocked session and runs its aggregates in one read transaction against the local business date.
+2. Total outstanding sums outstanding balances of non-cancelled debts; customer counts, owing counts, and unpaid/partial/paid/overdue counts use the same balance and status definitions as the list screens.
+3. "Collected today" sums valid payments whose payment date is today and whose source is not imported. "New debt today" counts debts dated today and excludes imported debts. All other metrics include imported records.
+4. Recent payments and recent activity are bounded lists with backend-formatted labels. Every money value is returned as integer cents; the frontend only formats it.
+
+### 8.7 Reports and exports
+
+1. `report_get(kind, from, to, customer_id)` validates the unlocked session and date range, then dispatches to a backend report builder. Kinds are `outstanding`, `collections`, `payment_methods`, `overdue`, `partial`, `paid`, `import_batches`, and `statement`.
+2. Each result carries column metadata, row cells (text, optional money cents, optional in-app link), and a totals row. The statement adds opening and closing balances and replays financial events chronologically; when unbounded, closing equals the customer's current outstanding.
+3. Reports are unpaginated so the screen and every export render the same complete row set. Imported records appear on their original business dates and are labelled by method or batch; dashboard "today" exclusions never remove them from reports.
+4. `report_export_csv` and `report_export_excel` re-run the same backend query and write the chosen path. CSV mirrors the on-screen layout with a UTF-8 BOM; Excel writes numeric money cells and a sanitized 31-character sheet name.
+5. `report_save_pdf` receives a jsPDF document rendered by the frontend from the same report payload, validates the `%PDF-` magic and 10 MiB limit, and writes the chosen path. The frontend never computes totals.
+
 ## 9. Transactions and Concurrency
 
 SQLite configuration:
@@ -344,7 +361,7 @@ See [SECURITY.md](SECURITY.md) and [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md
 ## 11. Performance
 
 - Indexed lookups for customer, debt, payment, and date queries (see [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)).
-- Server-side pagination for all lists; default page size 50.
+- Server-side pagination for all entity lists; default page size 50. Reports are intentionally unpaginated because the screen, CSV, Excel, and PDF must show the same complete result set on a local desktop database.
 - Dashboard and reports use aggregate SQL, not loading all rows into the frontend.
 - Debounced search on customer and debt lists.
 - Receipt and statement data loaded on demand.

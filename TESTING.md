@@ -60,7 +60,7 @@ Additional fixtures cover: a $500 debt with a $200 payment (tests 1-2), two debt
 
 ## 5. Mandatory financial and behavioral tests
 
-These 17 scenarios are mandatory. They are the acceptance floor for the milestones that own them.
+These 18 scenarios are mandatory. They are the acceptance floor for the milestones that own them.
 
 | # | Scenario | Expected result | Milestone |
 |---|---|---|---|
@@ -81,8 +81,9 @@ These 17 scenarios are mandatory. They are the acceptance floor for the mileston
 | 15 | Re-import the identical file | Blocked by file SHA-256; no rows written | M8 |
 | 16 | Imported payments | No receipts generated; excluded from "Collected today" | M8 |
 | 17 | Restore a backup | Balances, customers, debts, payments, events, and receipt numbers match; also verified on a second computer using the recovery passphrase | M10 |
+| 18 | Dashboard and report fixtures | Outstanding $1,300.00; collected today $500.00; new debt today 3 / $1,800.00; statement opening plus effects equals closing | M9 |
 
-Test 8 is a schema-and-transaction test in Milestone 2 because it validates that audit failure aborts the transaction. Tests 10-11 are enforced by debt and adjustment services in Milestone 5 and re-run with the full suite. Tests 14-16 run against the import pipeline and its fixtures.
+Test 8 is a schema-and-transaction test in Milestone 2 because it validates that audit failure aborts the transaction. Tests 10-11 are enforced by debt and adjustment services in Milestone 5 and re-run with the full suite. Tests 14-16 run against the import pipeline and its fixtures. Test 18 runs in the dashboard and reports integration suites.
 
 ## 6. Database reliability tests (`Debt.md` section 22.1)
 
@@ -150,7 +151,25 @@ Frontend (`npm test`, 13 import tests in `src/features/imports/imports.test.tsx`
 
 Full gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (82 tests, 12 files), `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, and `cargo test` (136 tests, 0 failures) all pass.
 
-### 7.3 Deferred and documented limitations
+### 7.3 M9 dashboard and reports automated evidence
+
+Rust (`cargo test`, 3 dashboard tests and 18 report tests):
+
+- The dashboard fixture pins total outstanding 130000 cents, collected today 50000 cents, new debt today 3 debts / 180000 cents, customer and status counts, and recent payments and activity. Imported payments are excluded from collected today and imported debts from new debt today.
+- Outstanding, partial, paid, collections, payment-method, overdue, and import-batch reports reconcile with the ledger and the canonical import fixture (imported original 422700 cents). Date ranges filter business dates and inverted ranges are rejected.
+- Overdue uses the plain definition with no import toggle; imported debts appear on their original dates.
+- Statements replay opening, adjustments, cancellations, imported payments, and reversals. Opening plus effects equals closing, and an unbounded statement closes at the customer's current outstanding.
+- CSV exports mirror the report layout and totals with a BOM. Excel workbooks parse back to the same headers, rows, and numeric totals with a sanitized 31-character sheet name. PDF saving validates the `%PDF-` magic and 10 MiB cap. Wrong extensions and locked sessions are rejected.
+
+Frontend (`npm test`, 3 dashboard tests, 5 reports tests, and 2 statement tests):
+
+- Dashboard cards, the status strip, recent payments (including the no-receipt label for imports), and recent activity render from the backend summary.
+- Reports switch kinds and columns, hide date filters for import batches, render totals, and pass the current filters to CSV and Excel exports. PDF export saves base64 output through the dialog path.
+- The customer statement route renders opening and closing balances and links back to the profile; the customer profile links to the statement.
+
+Full gates: `npm run lint`, `npm run format:check`, `npm run build`, `npm test` (92 tests, 15 files), `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check`, and `cargo test` (157 tests, 0 failures) all pass.
+
+### 7.4 Deferred and documented limitations
 
 - 58mm receipt layout is not offered in M7; it remains deferred until the installed driver is verified.
 - A reversed payment does not revoke PDFs already generated or paper already handed to a customer. In-app rendering and future reprints show REVERSED; existing files are outside the application's control.
@@ -177,6 +196,8 @@ The full matrix runs in Milestone 11 against the packaged installer.
 - [ ] 58mm receipt printing remains deferred; no 58mm layout is offered in M7 until the installed driver is verified.
 - [ ] Reprint shows the same receipt number marked COPY.
 - [ ] Reversed receipt is marked REVERSED with the reversal date and reference.
+- [ ] Dashboard totals reconcile with a hand-counted daily ledger.
+- [ ] CSV, Excel, and PDF report exports open correctly and match on-screen totals.
 - [ ] Clean install, upgrade over a previous version, and uninstall behave as documented.
 - [ ] Second computer restores a backup with the recovery passphrase and matches all balances.
 - [ ] Application starts in under 3 seconds on the target machine with a representative dataset.

@@ -86,6 +86,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Imported payments create no receipt numbers and are excluded from "Collected today"; the canonical fixture imports exactly $4,227 with blanks stored as null and same-name customers kept separate
   - Import wizard (file, mapping, preview, errors, warnings, choices, result) and import history with batch detail, plus receipt links hidden for imported payments
   - Thirty-five import integration tests and 82 frontend tests across 12 files (136 Rust tests total)
+- Dashboard and reports (Milestone 9):
+  - Backend dashboard summary with total outstanding, collected today, new debt today, customer and owing counts, unpaid/partial/paid/overdue counts, and recent payments and activity; integer cents throughout
+  - Imported records are excluded only from "collected today" and "new debt today"; every other metric and report includes them on their original business dates, and overdue uses the plain definition with no import toggle
+  - Eight backend reports: outstanding, collections, payment methods, overdue, partial, paid, import batches (labelled), and customer statement, all with date-range validation, column metadata, in-app links, and totals computed in Rust
+  - Customer statement replays `financial_events` chronologically with opening and closing balances, adjustments, cancellations, imported payments, and reversals; unbounded statements close at the current outstanding
+  - CSV exports mirror the on-screen layout and totals with a BOM; Excel workbooks carry numeric money cells and sanitized sheet names; PDFs are rendered by jsPDF from the same payload and validated (`%PDF-`, 10 MiB) before saving
+  - Dashboard UI, reports page with kind/date/customer filters and export buttons, customer statement page and profile link, plus typed report APIs
+  - Three dashboard and eighteen report integration tests plus ten frontend tests across three files (157 Rust tests and 92 frontend tests in 15 files total)
 
 Milestone 1 (Foundation) is complete: the application shell, Rust backend foundation, and verification tooling are in place.
 
@@ -102,6 +110,8 @@ Milestone 6 (Payments) is complete: company payment methods, oldest-first alloca
 Milestone 7 (Receipts) is implemented: atomic receipt snapshots, a versioned company logo and profile, A4 and dynamically sized 80mm PDFs from one document model, COPY and REVERSED marking, print history, and payment-screen receipt links are covered by 93 Rust tests and 65 frontend tests. Real-printer sign-off for A4 and 80mm remains a manual user step; 58mm is deferred.
 
 Milestone 8 (Import) is implemented: CSV/XLSX/XLS inspection, explicit mapping for opening balances and known history, full-file validation with downloadable error reports, SHA-256 and row-hash duplicate blocking, explicit customer matching and warning acknowledgement, single-transaction commits, batch history, and no-receipt imported payments are covered by 136 Rust tests and 82 frontend tests across 12 files. The canonical fixture imports exactly $4,227.
+
+Milestone 9 (Dashboard and reports) is implemented: the Rust dashboard summary, eight reconciling reports, the customer statement replay, and CSV, Excel, and PDF exports that mirror the requested filters and totals are covered by 157 Rust tests and 92 frontend tests across 15 files. Imported records stay on their original dates everywhere except the two dashboard "today" metrics, and overdue has no import toggle.
 
 ## [0.1.0] - TBD
 

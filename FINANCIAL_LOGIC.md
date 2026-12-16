@@ -158,9 +158,18 @@ Reversal does not delete the payment, its allocations, or the receipt.
 
 - Imported debts keep their original debt date, use `source_type = 'imported'`, and never invent payments or guarantor details.
 - Imported payments record real historical payments with `source_type = 'imported'` and `receipt_number = NULL`; they create normal allocations and financial events (`imported_payment`) and do not generate receipts.
-- Imported payments are excluded from "collected today"; imported debts are excluded from "new debt today" and from overdue counts unless the report toggle explicitly includes imported records.
+- Imported payments are excluded from "collected today"; imported debts are excluded from "new debt today". Every other metric and report uses the plain definitions: outstanding, status counts, overdue, collections, payment-method totals, and statements include imported records on their original business dates. Overdue has no import toggle.
 - One confirmed import file executes in a single transaction. Totals must reconcile with the validated preview (reference sample: 3 debts, total 422700 cents).
 - Duplicate execution is blocked globally by file SHA-256 and row hash; likely duplicates require explicit confirmation before execution.
+
+## Dashboard and Reports
+
+- "Collected today" counts valid (not reversed) payments whose payment date is today and whose `source_type` is not `imported`. "New debt today" counts debts with today's debt date and excludes `source_type = 'imported'`.
+- Total outstanding is the sum of outstanding balances across non-cancelled debts. Unpaid means active with zero paid; partial means active with paid greater than zero; paid means status `paid`; overdue uses the plain definition in the status table.
+- Imported records count in outstanding, status, overdue, collections, payment-method, import-batch, and statement reports on their original dates. Only the two dashboard "today" metrics exclude them.
+- Report money is computed in Rust from integer cents and returned as integer cents plus labels. The frontend formats and renders; it never recomputes a total.
+- Report totals are sums of the displayed rows for the same requested filters. Exports re-run the same backend query, so CSV, Excel, and PDF totals match the screen.
+- The customer statement replays `financial_events` chronologically by business date, occurrence time, and row order. Opening balance plus the sum of row effects equals the closing balance; an unbounded statement closes at the customer's current outstanding.
 
 ## Business Dates
 
@@ -202,6 +211,7 @@ Reversal does not delete the payment, its allocations, or the receipt.
 | 15 | Re-importing the same file is blocked | M8 |
 | 16 | Imported payments have no receipt and are excluded from collected today | M8 |
 | 17 | Restored backup reproduces every balance, including on a second computer via the recovery passphrase | M10 |
+| 18 | Dashboard and report fixtures reconcile: outstanding 1300.00, collected today 500.00, new debt today 3 debts / 1800.00; statement opening plus effects equals closing | M9 |
 
 ## Worked Example (Test 1 and 2)
 
