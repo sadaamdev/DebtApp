@@ -86,7 +86,7 @@ pub fn money_label(cents: i64) -> String {
     let remainder = absolute % 100;
     let mut grouped = String::with_capacity(dollars.len() + dollars.len() / 3);
     for (index, digit) in dollars.chars().enumerate() {
-        if index > 0 && (dollars.len() - index) % 3 == 0 {
+        if index > 0 && (dollars.len() - index).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(digit);
@@ -466,12 +466,12 @@ pub(crate) fn parse_date_range(
 ) -> AppResult<(Option<NaiveDate>, Option<NaiveDate>)> {
     let from = from.map(parse_date).transpose()?;
     let to = to.map(parse_date).transpose()?;
-    if let (Some(from), Some(to)) = (from, to) {
-        if from > to {
-            return Err(AppError::Validation(
-                "The start date must be on or before the end date.".to_string(),
-            ));
-        }
+    if let (Some(from), Some(to)) = (from, to)
+        && from > to
+    {
+        return Err(AppError::Validation(
+            "The start date must be on or before the end date.".to_string(),
+        ));
     }
     Ok((from, to))
 }
