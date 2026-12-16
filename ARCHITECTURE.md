@@ -325,7 +325,7 @@ Guarantees:
 2. Each result carries column metadata, row cells (text, optional money cents, optional in-app link), and a totals row. The statement adds opening and closing balances and replays financial events chronologically; when unbounded, closing equals the customer's current outstanding.
 3. Reports are unpaginated so the screen and every export render the same complete row set. Imported records appear on their original business dates and are labelled by method or batch; dashboard "today" exclusions never remove them from reports.
 4. `report_export_csv` and `report_export_excel` re-run the same backend query and write the chosen path. CSV mirrors the on-screen layout with a UTF-8 BOM; Excel writes numeric money cells and a sanitized 31-character sheet name.
-5. `report_save_pdf` receives a jsPDF document rendered by the frontend from the same report payload, validates the `%PDF-` magic and 10 MiB limit, and writes the chosen path. The frontend never computes totals.
+5. `report_save_pdf` requires an unlocked session, receives a jsPDF document rendered by the frontend from the same report payload, validates the `%PDF-` magic and 10 MiB limit, and writes the chosen path. The frontend never computes totals.
 
 ## 9. Transactions and Concurrency
 
